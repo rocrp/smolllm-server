@@ -47,9 +47,10 @@ func (h *handlers) chatBlocking(
 	// Ask never reports an operational failure as a Go error: the turn it hands
 	// back says how the call ended.
 	msg := h.client.Ask(r.Context(), turn, opts...)
-	noteFor(r).model = servedModel(msg)
+	note := noteFor(r)
+	note.model = servedModel(msg)
 	if msg.StopReason == smolllm.StopReasonError || msg.StopReason == smolllm.StopReasonAborted {
-		writeFailure(w, msg)
+		h.writeFailure(w, note, msg)
 		return
 	}
 
@@ -191,6 +192,7 @@ func (h *handlers) streamFailure(note *requestNote, frames *chunkWriter, msg *sm
 	failure := llm.FailureFor(msg)
 	note.model = servedModel(msg)
 	note.status = failure.Status
+	h.observeFailure(note, failure)
 	h.logger.Warn("stream failed", "status", failure.Status, "error", failure.Message)
 	reason := "error"
 	frames.write(llm.ChatDelta{}, &reason, &llm.ChatStreamError{

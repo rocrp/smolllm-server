@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
+	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/auth"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/rocry/smolllm-server/internal/ledger"
@@ -49,6 +50,7 @@ func New(store *config.Store, logger *slog.Logger) *Server {
 		logger: logger,
 		ledger: ledger.New(),
 		client: smolllm.New(smolllm.WithLogger(logger), smolllm.WithLegBudget(legBudget), smolllm.WithTimeout(0)),
+		alerts: alert.New(alert.Voii(func() string { return store.Get().Alert.Voii }, logger)),
 	}
 
 	// Public routes (no auth)

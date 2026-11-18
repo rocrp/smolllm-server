@@ -55,3 +55,9 @@ aliases:
 # reached through SMOLAYER_BASE_URL / SMOLAYER_API_KEY, as for chat legs.
 image_aliases:
   zelna-cover: smolayer/codex/gpt-image-2
+
+# A Notice to the phone when one alias keeps failing for every leg: 3 failed
+# (5xx) calls in 10 min, then silent until it has been quiet for 30 min.
+# Empty or absent = off; each Notice that would fire is logged instead.
+alert:
+  voii: /Users/rocry/.local/bin/voii

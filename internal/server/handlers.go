@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
+	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/apierr"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/rocry/smolllm-server/internal/ledger"
@@ -19,6 +21,8 @@ type handlers struct {
 	// client is built once and shared: it owns the key/endpoint balancer, so a
 	// per-request client would restart key rotation on every call.
 	client *smolllm.Client
+	// alerts turns repeated failed calls of one alias into one Notice.
+	alerts *alert.Watcher
 }
 
 // cfg returns the current config snapshot. Always call this — never cache
@@ -38,9 +42,21 @@ func badRequest(w http.ResponseWriter, message string) {
 // writeFailure reports a turn that produced no answer. smolllm-go classifies
 // each failed leg, so the status says whether the caller or the provider has to
 // change something.
-func writeFailure(w http.ResponseWriter, msg *smolllm.AssistantMessage) {
+func (h *handlers) writeFailure(w http.ResponseWriter, note *requestNote, msg *smolllm.AssistantMessage) {
 	failure := llm.FailureFor(msg)
+	h.observeFailure(note, failure)
 	apierr.Write(w, failure.Status, failure.Code, failure.Kind, failure.Message)
+}
+
+// observeFailure hands a failed call to the alert Watcher when the upstream is
+// to blame: a 5xx. A 4xx is the caller's request and a 499 the caller hanging up.
+func (h *handlers) observeFailure(note *requestNote, failure llm.Failure) {
+	if failure.Status < http.StatusInternalServerError {
+		return
+	}
+	h.alerts.Fail(alert.Failure{
+		At: time.Now(), Key: note.key, Alias: note.alias, Status: failure.Status, Message: failure.Message,
+	})
 }
 
 // upstreamError writes an OpenAI-style 502 for a call that still reports failure

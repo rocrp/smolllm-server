@@ -38,6 +38,14 @@ type Config struct {
 	// POST /v1/images/generations. Chat aliases and image aliases are separate
 	// namespaces: each route refuses the other's names.
 	ImageAliases map[string]string `yaml:"image_aliases"`
+	Alert        AlertConfig       `yaml:"alert"`
+}
+
+// AlertConfig says where a Notice goes when an alias keeps failing
+// (internal/alert). Voii is the `voii` binary; empty turns Notices off, and
+// every one that would have fired is logged instead.
+type AlertConfig struct {
+	Voii string `yaml:"voii"`
 }
 
 // DefaultKeyName names server.access_key in Keys, the request log and /stats.

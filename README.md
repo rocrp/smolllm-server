@@ -11,6 +11,7 @@ internal/config/    YAML loader, env-file loader, alias resolution
 internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` suffix, shared by config and adapter
+internal/alert/     one phone Notice per alias outage (Episode), sent through voii
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
 internal/apierr/    OpenAI-style error envelope
 launch/             LaunchAgent plist + install/reload/uninstall script
@@ -42,6 +43,9 @@ aliases:
 
 image_aliases:                # POST /v1/images/generations; one smolayer leg each
   zelna-cover: smolayer/codex/gpt-image-2
+
+alert:
+  voii: /Users/rocry/.local/bin/voii   # empty = no Notice (each one that would fire is logged)
 ```
 
 At least one key is required: `access_key`, `access_keys`, or both (the union
@@ -284,6 +288,17 @@ classifies each failure, and that classification picks the status:
 
 The error message names every candidate that failed, not just the last one, so a
 chain that dies everywhere says so.
+
+### Alerts
+
+A chat call that fails with a 5xx (502, 504) counts against its alias; a 4xx is
+the caller's and a 499 its hang-up. Three such calls for one alias inside 10
+minutes push one Notice through `voii push` (`alert.voii`): the alias, the access
+key name, the count and the last upstream message. That opens an Episode: no
+further Notice for that alias until it has gone 30 minutes without a failed call,
+after which the next run of failures is a new problem and notifies again. A leg
+the chain recovers from never counts. State is process-local and resets on
+Reload. The log line is `alert pushed` / `alert push failed`.
 
 A streamed call has already sent its status line by the time a failure lands, so
 it reports one as a terminal frame carrying `finish_reason: "error"` plus an
