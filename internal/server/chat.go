@@ -24,7 +24,7 @@ func (h *handlers) chat(w http.ResponseWriter, r *http.Request) {
 	note.alias = req.Model
 
 	if _, isImage := h.cfg().ImageModel(req.Model); isImage {
-		badRequest(w, fmt.Sprintf("%q is an image alias; use POST /v1/images/generations", req.Model))
+		badRequest(w, fmt.Sprintf("%q is an image alias; use POST /v1/images/generations or /v1/images/edits", req.Model))
 		return
 	}
 	turn, opts, err := llm.BuildOptions(&req, h.cfg().ResolveModel)

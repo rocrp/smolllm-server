@@ -35,7 +35,7 @@ type Config struct {
 	Server  ServerConfig      `yaml:"server"`
 	Aliases map[string]string `yaml:"aliases"`
 	// ImageAliases maps an alias to exactly one smolayer image model, served by
-	// POST /v1/images/generations. Chat aliases and image aliases are separate
+	// POST /v1/images/generations and /v1/images/edits. Chat aliases and image aliases are separate
 	// namespaces: each route refuses the other's names.
 	ImageAliases map[string]string `yaml:"image_aliases"`
 	Alert        AlertConfig       `yaml:"alert"`

@@ -27,7 +27,7 @@ func (h *handlers) models(w http.ResponseWriter, _ *http.Request) {
 	for _, name := range names {
 		info := llm.ModelInfo{ID: name, Object: "model", OwnedBy: "smolllm-alias", Created: now}
 		if _, isImage := cfg.ImageModel(name); isImage {
-			info.SupportedOperations = []string{"images.generations"}
+			info.SupportedOperations = []string{"images.generations", "images.edits"}
 		}
 		out.Data = append(out.Data, info)
 	}

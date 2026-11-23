@@ -99,6 +99,18 @@ const (
 		`"quality":"low","background":"opaque","generation_id":"gen_7"}` + "\n"
 )
 
+// An edit as images-design.md writes it: the generation fields plus an ordered,
+// non-empty `images` array of data URLs.
+const editRequest = `{"model":"cover","prompt":"Change the blue circle to red","images":[` +
+	`{"image_url":"data:image/png;base64,iVBORw0KGgo="},{"image_url":"data:image/jpeg;base64,/9j/4AAQ"}],` +
+	`"n":1,"size":"auto","quality":"auto","background":"auto","response_format":"b64_json"}`
+
+// imageRoutes are the two relayed operations with a valid request for each.
+var imageRoutes = []struct{ name, path, body string }{
+	{"generations", "/v1/images/generations", coverRequest},
+	{"edits", "/v1/images/edits", editRequest},
+}
+
 func TestImages_ForwardsOneCallAndReturnsTheReplyUntouched(t *testing.T) {
 	g := newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -126,6 +138,37 @@ func TestImages_ForwardsOneCallAndReturnsTheReplyUntouched(t *testing.T) {
 	}, sent)
 }
 
+// smolayer's edits wire (images-design.md): JSON to /v1/images/edits, `images`
+// kept in order and byte-identical, only `model` replaced.
+func TestImages_EditsForwardReferencesInOrderUnchanged(t *testing.T) {
+	g := newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, coverReply)
+	})
+
+	resp := g.post(t, "/v1/images/edits", editRequest, "X-Request-ID", "edit-1")
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, coverReply, string(readAll(t, resp)))
+
+	calls := g.seen()
+	require.Len(t, calls, 1)
+	require.Equal(t, "/v1/images/edits", calls[0].path)
+	require.Equal(t, "Bearer smolayer-secret", calls[0].auth)
+	require.Equal(t, "application/json", calls[0].contentType)
+	require.Equal(t, "edit-1", calls[0].requestID)
+
+	var sent map[string]any
+	require.NoError(t, json.Unmarshal(calls[0].body, &sent))
+	require.Equal(t, map[string]any{
+		"model": "codex/gpt-image-2", "prompt": "Change the blue circle to red",
+		"images": []any{
+			map[string]any{"image_url": "data:image/png;base64,iVBORw0KGgo="},
+			map[string]any{"image_url": "data:image/jpeg;base64,/9j/4AAQ"},
+		},
+		"n": float64(1), "size": "auto", "quality": "auto", "background": "auto", "response_format": "b64_json",
+	}, sent)
+}
+
 func TestImages_PassesUpstreamFailuresThroughAfterOneCall(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
@@ -145,10 +188,12 @@ func TestImages_PassesUpstreamFailuresThroughAfterOneCall(t *testing.T) {
 				w.WriteHeader(tt.status)
 				_, _ = io.WriteString(w, tt.body)
 			})
-			resp := g.post(t, "/v1/images/generations", coverRequest)
-			require.Equal(t, tt.status, resp.StatusCode)
-			require.Equal(t, tt.body, string(readAll(t, resp)))
-			require.Len(t, g.seen(), 1, "an image call is never retried or failed over")
+			for _, route := range imageRoutes {
+				resp := g.post(t, route.path, route.body)
+				require.Equal(t, tt.status, resp.StatusCode, route.name)
+				require.Equal(t, tt.body, string(readAll(t, resp)), route.name)
+			}
+			require.Len(t, g.seen(), len(imageRoutes), "an image call is never retried or failed over")
 		})
 	}
 }
@@ -162,6 +207,10 @@ func TestImages_RefusesTheWrongKindOfAliasBeforeAnyUpstreamCall(t *testing.T) {
 			`{"model":"cover","messages":[{"role":"user","content":"hi"}]}`, "cover"},
 		{"no model", "/v1/images/generations", `{"prompt":"x"}`, "model is required"},
 		{"not JSON", "/v1/images/generations", `prompt=x`, "invalid request body"},
+		{"chat alias on edits", "/v1/images/edits", `{"model":"fast","prompt":"x"}`, "fast"},
+		{"direct model on edits", "/v1/images/edits", `{"model":"smolayer/codex/gpt-image-2","prompt":"x"}`, "smolayer/codex"},
+		{"no model on edits", "/v1/images/edits", `{"prompt":"x"}`, "model is required"},
+		{"multipart on edits", "/v1/images/edits", "--b\r\nContent-Disposition: form-data; name=\"model\"\r\n\r\ncover\r\n--b--\r\n", "invalid request body"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			resp := g.post(t, tt.path, tt.body)
@@ -174,9 +223,11 @@ func TestImages_RefusesTheWrongKindOfAliasBeforeAnyUpstreamCall(t *testing.T) {
 
 func TestImages_RequiresAnAccessKey(t *testing.T) {
 	g := newImageRig(t, config.DefaultImageTimeout, func(http.ResponseWriter, *http.Request) {})
-	resp, err := http.Post(g.ts.URL+"/v1/images/generations", "application/json", strings.NewReader(coverRequest))
-	require.NoError(t, err)
-	require.Equal(t, http.StatusUnauthorized, readStatus(resp))
+	for _, route := range imageRoutes {
+		resp, err := http.Post(g.ts.URL+route.path, "application/json", strings.NewReader(route.body))
+		require.NoError(t, err)
+		require.Equal(t, http.StatusUnauthorized, readStatus(resp), route.name)
+	}
 	require.Empty(t, g.seen())
 }
 
@@ -191,19 +242,21 @@ func TestImages_DeadlineEndsAStuckCallWith504(t *testing.T) {
 	g := newImageRig(t, 100*time.Millisecond, func(_ http.ResponseWriter, r *http.Request) {
 		<-r.Context().Done()
 	})
-	resp := g.post(t, "/v1/images/generations", coverRequest)
-	require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode)
-	require.Contains(t, string(readAll(t, resp)), "image_timeout")
-	require.Len(t, g.seen(), 1)
+	for i, route := range imageRoutes {
+		resp := g.post(t, route.path, route.body)
+		require.Equal(t, http.StatusGatewayTimeout, resp.StatusCode, route.name)
+		require.Contains(t, string(readAll(t, resp)), "image_timeout", route.name)
+		require.Len(t, g.seen(), i+1)
+	}
 }
 
 func TestImages_RequestLogNamesKeyAliasModelAndRequestID(t *testing.T) {
 	g := newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, coverReply) })
-	readAll(t, g.post(t, "/v1/images/generations", coverRequest, "X-Request-ID", "cover-9"))
+	readAll(t, g.post(t, "/v1/images/edits", editRequest, "X-Request-ID", "cover-9"))
 
 	line := g.logs.requestLine(t)
 	for _, want := range []string{
-		"path=/v1/images/generations", "status=200", "key=default", "alias=cover",
+		"path=/v1/images/edits", "status=200", "key=default", "alias=cover",
 		"model=smolayer/codex/gpt-image-2", "request_id=cover-9", "duration_ms=",
 	} {
 		require.Contains(t, line, want)
@@ -222,17 +275,32 @@ func TestImages_ReplyOverSmolayersBoundIsAn502(t *testing.T) {
 			}
 		}
 	})
-	resp := g.post(t, "/v1/images/generations", coverRequest)
-	require.Equal(t, http.StatusBadGateway, resp.StatusCode)
-	require.Contains(t, string(readAll(t, resp)), "64 MiB")
+	for _, route := range imageRoutes {
+		resp := g.post(t, route.path, route.body)
+		require.Equal(t, http.StatusBadGateway, resp.StatusCode, route.name)
+		require.Contains(t, string(readAll(t, resp)), "64 MiB", route.name)
+	}
 }
 
-func TestImages_RequestBodyIsCapped(t *testing.T) {
-	g := newImageRig(t, config.DefaultImageTimeout, func(http.ResponseWriter, *http.Request) {})
-	huge := `{"model":"cover","prompt":"` + strings.Repeat("a", 1<<20) + `"}`
-	resp := g.post(t, "/v1/images/generations", huge)
+// A prompt is text, so generations stay at 1 MiB; an edit carries base64
+// references and gets smolayer's own 64 MiB inbound bound.
+func TestImages_RequestBodyBoundsPerRoute(t *testing.T) {
+	g := newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, coverReply)
+	})
+	bodyOf := func(n int) string { return `{"model":"cover","prompt":"` + strings.Repeat("a", n) + `"}` }
+
+	resp := g.post(t, "/v1/images/generations", bodyOf(1<<20))
 	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
 	require.Empty(t, g.seen())
+
+	resp = g.post(t, "/v1/images/edits", bodyOf(54<<20)) // ~40 MiB of references as base64
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Len(t, g.seen(), 1)
+
+	resp = g.post(t, "/v1/images/edits", bodyOf(64<<20))
+	require.Equal(t, http.StatusRequestEntityTooLarge, resp.StatusCode)
+	require.Len(t, g.seen(), 1)
 }
 
 func TestModels_ListsImageAliasesWithTheirOperation(t *testing.T) {
@@ -254,5 +322,5 @@ func TestModels_ListsImageAliasesWithTheirOperation(t *testing.T) {
 	for _, m := range out.Data {
 		got[m.ID] = m.SupportedOperations
 	}
-	require.Equal(t, map[string][]string{"fast": nil, "cover": {"images.generations"}}, got)
+	require.Equal(t, map[string][]string{"fast": nil, "cover": {"images.generations", "images.edits"}}, got)
 }

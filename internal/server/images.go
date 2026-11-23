@@ -18,23 +18,43 @@ import (
 )
 
 const (
-	// maxImageRequestBytes caps the inbound body: an image prompt is text.
-	maxImageRequestBytes = 1 << 20
+	// maxGenerationRequestBytes caps a generations body: an image prompt is text.
+	maxGenerationRequestBytes = 1 << 20
+	// maxEditRequestBytes is smolayer's own inbound bound. An edit body carries up
+	// to 40 MiB of decoded reference bytes as base64 data URLs.
+	maxEditRequestBytes = 64 << 20
 	// maxImageReplyBytes is smolayer's own bound on an image reply. A larger one
 	// is refused, never relayed truncated.
 	maxImageReplyBytes = 64 << 20
 )
 
+// imageOperation is one smolayer images route the front door relays: its name
+// under /v1/images/ and the inbound body bound.
+type imageOperation struct {
+	name         string
+	maxBodyBytes int64
+}
+
+var (
+	imageGenerations = imageOperation{name: "generations", maxBodyBytes: maxGenerationRequestBytes}
+	imageEdits       = imageOperation{name: "edits", maxBodyBytes: maxEditRequestBytes}
+)
+
 // images forwards one image request to the one smolayer leg its alias names.
 // Only `model` is rewritten; smolayer owns validation of every other field. The
 // call is never retried and never falls back: a failed generation has already
-// spent quota, and the client sees smolayer's own status and body.
-func (h *handlers) images(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxImageRequestBytes))
+// spent quota, and the client sees smolayer's own status and body. Bodies are
+// JSON on both routes; edits carry references as `images` data URLs.
+func (h *handlers) images(op imageOperation) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) { h.relayImages(w, r, op) }
+}
+
+func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageOperation) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, op.maxBodyBytes))
 	if err != nil {
 		if _, tooLarge := errors.AsType[*http.MaxBytesError](err); tooLarge {
 			apierr.Write(w, http.StatusRequestEntityTooLarge, "request_too_large", "invalid_request_error",
-				fmt.Sprintf("request body exceeds %d bytes", maxImageRequestBytes))
+				fmt.Sprintf("request body exceeds %d bytes", op.maxBodyBytes))
 			return
 		}
 		badRequest(w, fmt.Sprintf("invalid request body: %v", err))
@@ -58,7 +78,7 @@ func (h *handlers) images(w http.ResponseWriter, r *http.Request) {
 	}
 	spec, ok := h.cfg().ImageModel(alias)
 	if !ok {
-		badRequest(w, fmt.Sprintf("%q is not an image alias; /v1/images/generations takes only the names under image_aliases", alias))
+		badRequest(w, fmt.Sprintf("%q is not an image alias; /v1/images/%s takes only the names under image_aliases", alias, op.name))
 		return
 	}
 
@@ -80,7 +100,7 @@ func (h *handlers) images(w http.ResponseWriter, r *http.Request) {
 
 	ctx, cancel := context.WithTimeout(r.Context(), h.cfg().Server.ImageTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, imagesEndpoint(baseURL), bytes.NewReader(forward))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, imagesEndpoint(baseURL, op), bytes.NewReader(forward))
 	if err != nil {
 		apierr.Write(w, http.StatusInternalServerError, "internal_error", "server_error", err.Error())
 		return
@@ -149,10 +169,10 @@ var versionSuffix = regexp.MustCompile(`/v\d+$`)
 // imagesEndpoint builds smolayer's URL the way smolllm-go builds its chat one:
 // a base ending in a version segment gets the path appended, any other base
 // gets /v1 first.
-func imagesEndpoint(baseURL string) string {
+func imagesEndpoint(baseURL string, op imageOperation) string {
 	base := strings.TrimRight(strings.TrimSpace(baseURL), "/")
-	if versionSuffix.MatchString(base) {
-		return base + "/images/generations"
+	if !versionSuffix.MatchString(base) {
+		base += "/v1"
 	}
-	return base + "/v1/images/generations"
+	return base + "/images/" + op.name
 }
