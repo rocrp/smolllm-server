@@ -65,11 +65,13 @@ func BuildOptions(req *ChatRequest, aliasResolve func(string) string) (smolllm.R
 	if req.TopP != nil {
 		opts = append(opts, smolllm.WithTopP(*req.TopP))
 	}
-	if req.MaxTokens != nil {
-		if *req.MaxTokens <= 0 {
-			return empty, nil, fmt.Errorf("max_tokens must be positive (got %d)", *req.MaxTokens)
+	if budget, field, err := outputBudget(req); err != nil {
+		return empty, nil, err
+	} else if budget != nil {
+		if *budget <= 0 {
+			return empty, nil, fmt.Errorf("%s must be positive (got %d)", field, *budget)
 		}
-		opts = append(opts, smolllm.WithMaxTokens(*req.MaxTokens))
+		opts = append(opts, smolllm.WithMaxTokens(*budget))
 	}
 	if !isJSONNullOrEmpty(req.Stop) {
 		stops, err := decodeStop(req.Stop)
@@ -274,4 +276,17 @@ func NewID() string {
 	var buf [12]byte
 	_, _ = rand.Read(buf[:])
 	return "chatcmpl-" + hex.EncodeToString(buf[:])
+}
+
+// outputBudget reads the Output budget from whichever of max_tokens and
+// max_completion_tokens the client sent, with the field's name for errors.
+func outputBudget(req *ChatRequest) (*int, string, error) {
+	switch legacy, current := req.MaxTokens, req.MaxCompletionTokens; {
+	case legacy != nil && current != nil && *legacy != *current:
+		return nil, "", fmt.Errorf("max_tokens (%d) and max_completion_tokens (%d) disagree; send one", *legacy, *current)
+	case current != nil:
+		return current, "max_completion_tokens", nil
+	default:
+		return legacy, "max_tokens", nil
+	}
 }

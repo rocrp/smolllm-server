@@ -330,6 +330,12 @@ leg's `disposition`: the chain retries or advances, or aborts on a rejected
 request) and `stream leg failed after partial output; ending the stream with an
 error`.
 
+The Output budget may be sent as `max_tokens` or as OpenAI's newer
+`max_completion_tokens`; both at different values is a 400. It reaches provider
+`openai` as `max_completion_tokens` (its reasoning models refuse `max_tokens`)
+and every other provider as `max_tokens`. On OpenAI it includes reasoning tokens,
+so a small budget on a high-effort leg can fail that leg and advance the chain.
+
 The optional `timeout` request field (seconds) now bounds the **whole call** —
 every fallback leg, every retry, the backoff waits between them, and the
 consumption of the stream — not one upstream request. Omit it (or send `0`)

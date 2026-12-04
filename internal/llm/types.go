@@ -19,9 +19,12 @@ type ChatRequest struct {
 	TopP            *float64                                 `json:"top_p,omitempty"`
 	ReasoningEffort *string                                  `json:"reasoning_effort,omitempty"`
 	MaxTokens       *int                                     `json:"max_tokens,omitempty"`
-	Stop            json.RawMessage                          `json:"stop,omitempty"`
-	Seed            *int                                     `json:"seed,omitempty"`
-	N               *int                                     `json:"n,omitempty"`
+	// MaxCompletionTokens is OpenAI's newer name for the same Output budget;
+	// either is accepted, and both at different values is a 400.
+	MaxCompletionTokens *int            `json:"max_completion_tokens,omitempty"`
+	Stop                json.RawMessage `json:"stop,omitempty"`
+	Seed                *int            `json:"seed,omitempty"`
+	N                   *int            `json:"n,omitempty"`
 	// Timeout in seconds bounding the whole call. 0 or omitted: unbounded, the
 	// request context (client deadline or hang-up) is the only limit.
 	Timeout *float64 `json:"timeout,omitempty"`
