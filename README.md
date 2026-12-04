@@ -308,8 +308,20 @@ minutes push one Notice through `voii push` (`alert.voii`): the alias, the acces
 key name, the count and the last upstream message. That opens an Episode: no
 further Notice for that alias until it has gone 30 minutes without a failed call,
 after which the next run of failures is a new problem and notifies again. A leg
-the chain recovers from never counts. State is process-local and resets on
-Reload. The log line is `alert pushed` / `alert push failed`.
+the chain recovers from never counts against its alias.
+
+A provider counts on its own: a call that meets a Dial failure on it (connection
+refused, unroutable, name unresolved, connect timeout) counts once for that
+provider, however many of its legs failed to dial and whether or not the chain
+recovered on another leg. Three such calls inside 15 minutes push one Notice
+naming the provider, with the same 30-minute Episode rule. This is what sees one
+shared upstream going away: on 2026-12-04 smolayer was down for 40 minutes, the
+502s were spread over four aliases and aliases with a direct `openai/` leg
+recovered, so no alias reached three (#11). A reply of any status, a stall, and
+the image routes (which bypass the chain) do not count.
+
+State is process-local and resets on Reload. The log line is `alert pushed` /
+`alert push failed`.
 
 A streamed call has already sent its status line by the time a failure lands, so
 it reports one as a terminal frame carrying `finish_reason: "error"` plus an

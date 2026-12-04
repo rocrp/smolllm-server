@@ -59,6 +59,25 @@ func (h *handlers) observeFailure(note *requestNote, failure llm.Failure) {
 	})
 }
 
+// callHook observes each leg of one call as it ends: the Ledger records it, and
+// the call's first Dial failure on each provider counts toward that provider's
+// Episode, whether or not the chain recovers. Legs of one call run one after
+// another, so the per-call set needs no lock.
+func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
+	record := h.ledger.Hook(key, alias)
+	dialed := map[string]bool{}
+	return func(attempt smolllm.Attempt) {
+		record(attempt)
+		if dialed[attempt.Provider] || !llm.IsDialFailure(attempt.Err) {
+			return
+		}
+		dialed[attempt.Provider] = true
+		h.alerts.Unreachable(alert.DialFailure{
+			At: time.Now(), Key: key, Alias: alias, Provider: attempt.Provider, Message: attempt.Err.Error(),
+		})
+	}
+}
+
 // upstreamError writes an OpenAI-style 502 for a call that still reports failure
 // as a Go error, which since v0.3 means embeddings only.
 func upstreamError(w http.ResponseWriter, err error) {

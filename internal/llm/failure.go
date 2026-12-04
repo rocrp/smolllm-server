@@ -3,6 +3,7 @@ package llm
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 
 	"github.com/rocry/smolllm-go/smolllm"
@@ -103,4 +104,15 @@ func decisiveLeg(attempts []smolllm.Attempt) *smolllm.LegError {
 // DispositionAbort, excluding provider-local limits such as 413 and 429.
 func isClientError(status int) bool {
 	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
+}
+
+// IsDialFailure reports a leg that could not open a connection to its
+// provider: refused, unroutable, name unresolved or connect timeout. A leg the
+// caller's own deadline or hang-up cut short is aborted, not a Dial failure.
+func IsDialFailure(err *smolllm.LegError) bool {
+	if err == nil || err.Disposition == smolllm.DispositionAbort {
+		return false
+	}
+	var op *net.OpError
+	return errors.As(err, &op) && op.Op == "dial"
 }
