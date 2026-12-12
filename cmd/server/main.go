@@ -16,6 +16,7 @@ import (
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/rocry/smolllm-server/internal/config"
+	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/rocry/smolllm-server/internal/server"
 )
 
@@ -65,7 +66,12 @@ func run() error {
 		"env_file", cfg.Server.EnvFile,
 	)
 
-	srv := server.New(store, logger)
+	usage, err := ledger.Open(filepath.Join(filepath.Dir(cfgPath), "stats.db"))
+	if err != nil {
+		return err
+	}
+	defer usage.Close()
+	srv := server.New(store, logger, usage)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

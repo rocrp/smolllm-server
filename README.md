@@ -12,6 +12,7 @@ internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` suffix, shared by config and adapter
 internal/alert/     one phone Notice per alias outage (Episode), sent through voii
+internal/ledger/    SQLite daily usage buckets
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
 internal/apierr/    OpenAI-style error envelope
 launch/             LaunchAgent plist + install/reload/uninstall script
@@ -146,15 +147,37 @@ Edit only the ifiles file. Never point `env_file` into `~/Documents`
 | | |
 |---|---|
 | `GET /healthz`           | Public liveness probe. |
-| `GET /stats`             | In-memory per-attempt token usage for the last ~31 UTC days, bucketed by day × access key name × requested alias × served provider/model. Columns follow smolllm-go's usage: `input_tokens` excludes `cache_read_tokens`, and `output_tokens` includes `reasoning_tokens`. Auth required. |
+| `GET /stats`             | JSON usage buckets for today and the preceding 31 UTC days. Bearer auth. |
+| `GET /stats/`            | Browser dashboard by model and provider. HTTP Basic auth. |
 | `GET /v1/models`         | Lists configured aliases; image aliases carry `supported_operations: ["images.generations", "images.edits"]`. Auth required. |
 | `POST /v1/chat/completions` | OpenAI Chat Completions. Auth required. Streaming via `stream: true`. |
 | `POST /v1/embeddings`    | OpenAI Embeddings. Auth required. |
 | `POST /v1/images/generations` | Forwards one `image_aliases` entry to its smolayer leg. Auth required. |
 | `POST /v1/images/edits` | Same, with reference `images` (JSON); 64 MiB body bound. Auth required. |
 
-Auth: `Authorization: Bearer <key>`, any key of `access_key` / `access_keys` (the
+API auth: `Authorization: Bearer <key>`, any key of `access_key` / `access_keys` (the
 bare `<key>` form is also accepted for clients that omit `Bearer`).
+
+### Usage
+
+Open [Stats](http://127.0.0.1:11435/stats/) directly on the server. Use any
+username and an access key as password. The public Worker expects a bearer
+token and cannot show the browser prompt. Both endpoints cover all keys.
+Choose Today, 7d (default), 30d or All. Days include today and use UTC.
+
+- Chat and embeddings count each smolllm-go attempt, including retries and
+  fallbacks. A failed leg followed by a successful one gives 2 attempts and a
+  50% failure rate. Images and smolayer's internal retries are excluded.
+- Total tokens = input + cached reads + output. Output includes reasoning.
+  Estimates are included. Rows sort by token total.
+- `smolayer/codex/gpt-6.1-terra@fast` contributes to provider `smolayer/codex`
+  and model `gpt-6.1-terra`. Same model names merge across channels and tiers.
+  Other providers keep their model IDs intact, including slashes.
+
+SQLite `stats.db` lives beside the config file. The directory must be writable.
+Each row groups by day × key name × alias or raw request model × original
+provider/model. History survives restarts without expiry. The JSON endpoint
+keeps the original bucket names and time window.
 
 ### Examples
 

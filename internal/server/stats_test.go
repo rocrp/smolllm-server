@@ -8,7 +8,9 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rocry/smolllm-go/smolllm"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/stretchr/testify/require"
@@ -95,7 +97,7 @@ func TestStats_RecordsFailedAttempt(t *testing.T) {
 		Aliases: map[string]string{"fast": "mock/marvin-7b"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := New(config.NewStore("", cfg), logger)
+	srv := newTestServer(t, config.NewStore("", cfg), logger)
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 
@@ -136,4 +138,71 @@ func TestStats_RecordsFailedAttempt(t *testing.T) {
 	require.Equal(t, 2, out.Buckets[0].Requests)
 	require.Equal(t, 2, out.Buckets[0].Failures)
 	require.Equal(t, 2, out.Buckets[0].EstimatedRequests)
+}
+
+func testLedger(t *testing.T) *ledger.Ledger {
+	t.Helper()
+	l, err := ledger.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, l.Close()) })
+	return l
+}
+
+func newTestServer(t *testing.T, store *config.Store, logger *slog.Logger) *Server {
+	t.Helper()
+	return New(store, logger, testLedger(t))
+}
+
+// One failed routed attempt and two answers, one via the gateway and one
+// direct. The model rollup spans routes, while each provider owns its usage.
+func TestUsageGroups(t *testing.T) {
+	t.Parallel()
+	view := summarize([]ledger.Bucket{
+		{Provider: "smolayer", Model: "openai/gpt-6.1-terra", Requests: 1, Failures: 1, EstimatedRequests: 1},
+		{Provider: "smolayer", Model: "codex/gpt-6.1-terra@fast", Requests: 1,
+			InputTokens: 20, CacheReadTokens: 50, OutputTokens: 10, ReasoningTokens: 8},
+		{Provider: "openai", Model: "gpt-6.1-terra", Requests: 1, InputTokens: 15, OutputTokens: 5},
+		{Provider: "groq", Model: "openai/gpt-oss-120b", Requests: 1, InputTokens: 25},
+	})
+	models, providers := view.Tables[0].Rows, view.Tables[1].Rows
+	require.Len(t, models, 2)
+	require.Equal(t, "gpt-6.1-terra", models[0].Name)
+	require.Equal(t, 100, models[0].Tokens())
+	require.Equal(t, "33.3%", models[0].FailureRate())
+	require.Equal(t, "openai/gpt-oss-120b", models[1].Name)
+	require.Equal(t, 80.0, models[0].Share)
+	require.Len(t, providers, 4)
+	require.Equal(t, "smolayer/codex", providers[0].Name)
+	require.Equal(t, "openai", providers[2].Name)
+	require.Equal(t, "smolayer/openai", providers[3].Name)
+	require.Equal(t, "25.0%", view.Total.FailureRate())
+}
+
+func TestStatsPage(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{Server: config.ServerConfig{AccessKey: "test-secret"}}
+	l := testLedger(t)
+	handler := New(config.NewStore("", cfg), slog.Default(), l).HTTP.Handler
+	load := func(window, key string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/stats/?range="+window, nil)
+		if key != "" {
+			req.SetBasicAuth("stats", key)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		return rec
+	}
+	challenge := load("7d", "")
+	require.Equal(t, http.StatusUnauthorized, challenge.Code)
+	require.Contains(t, challenge.Header().Get("WWW-Authenticate"), "Basic")
+	require.Equal(t, http.StatusUnauthorized, load("7d", "wrong").Code)
+
+	require.NoError(t, l.Record(time.Unix(0, 0), "private-key-name", "private-alias",
+		smolllm.Attempt{Provider: "mock", ModelName: "<old>"}))
+	recent := load("30d", "test-secret")
+	require.Contains(t, recent.Body.String(), "No chat or embedding attempts")
+	all := load("all", "test-secret")
+	require.Equal(t, http.StatusOK, all.Code)
+	require.Contains(t, all.Body.String(), "&lt;old&gt;")
+	require.NotContains(t, all.Body.String(), "private-")
 }

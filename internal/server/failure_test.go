@@ -34,7 +34,7 @@ func newFailingRig(t *testing.T, upstreamStatus int, body string) *httptest.Serv
 		Aliases: map[string]string{"fast": "mock/marvin-7b"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 	return ts
 }
@@ -117,7 +117,7 @@ func TestChatCompletions_FailureNamesEveryLeg(t *testing.T) {
 		Aliases: map[string]string{"fast": "mock/alpha,mock/beta"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	resp := postChat(t, ts, `{"model":"fast","messages":[{"role":"user","content":"hi"}]}`)
@@ -167,7 +167,7 @@ func TestChatCompletions_WholeCallTimeoutReports504(t *testing.T) {
 		Aliases: map[string]string{"fast": "mock/alpha,mock/beta"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	resp := postChat(t, ts,
@@ -241,7 +241,7 @@ func TestChatCompletions_ReportsCachedAndReasoningTokens(t *testing.T) {
 		Aliases: map[string]string{"fast": "mock/marvin-7b"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	resp := postChat(t, ts, `{"model":"fast","messages":[{"role":"user","content":"hi"}]}`)

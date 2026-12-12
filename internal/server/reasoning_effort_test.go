@@ -72,7 +72,7 @@ func newEffortRig(t *testing.T, alias string, fail ...string) (*httptest.Server,
 		Aliases: map[string]string{"fast": alias},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	return ts, func() []upstreamCall {
@@ -166,7 +166,7 @@ func TestEmbeddings_SendsPerLegReasoningEffort(t *testing.T) {
 		Aliases: map[string]string{"vectors": "mock/embed-1!none"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ts := httptest.NewServer(New(config.NewStore("", cfg), logger).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), logger).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	req, err := http.NewRequest(http.MethodPost, ts.URL+"/v1/embeddings",

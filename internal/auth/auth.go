@@ -55,3 +55,20 @@ func extractToken(header string) string {
 	}
 	return header
 }
+
+// Browser uses the native password prompt on the dashboard only. The password
+// identifies the key, just as it does for bearer authentication on the API.
+func Browser(keysFn func() map[string]string, onAuth func(*http.Request, string), next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		_, password, ok := r.BasicAuth()
+		name, matched := match(password, keysFn())
+		if !ok || !matched {
+			w.Header().Set("WWW-Authenticate", `Basic realm="smolllm stats - access key as password"`)
+			http.Error(w, "Use your access key as the password.", http.StatusUnauthorized)
+			return
+		}
+		onAuth(r, name)
+		next.ServeHTTP(w, r)
+	})
+}

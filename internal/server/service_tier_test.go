@@ -13,7 +13,6 @@ import (
 
 	"github.com/rocry/smolllm-go/smolllm"
 	"github.com/rocry/smolllm-server/internal/config"
-	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/stretchr/testify/require"
 )
 
@@ -98,7 +97,7 @@ func TestChatCompletions_ServiceTierFollowsWinningCodexLeg(t *testing.T) {
 				h := &handlers{
 					store:  config.NewStore("", cfg),
 					logger: logger,
-					ledger: ledger.New(),
+					ledger: testLedger(t),
 					client: smolllm.New(
 						smolllm.WithLogger(logger),
 						smolllm.WithProvider("smolayer", provider),

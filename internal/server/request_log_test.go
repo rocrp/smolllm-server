@@ -83,7 +83,7 @@ func newCacheRig(t *testing.T, alpha http.HandlerFunc) (*httptest.Server, *syncB
 		Server:  config.ServerConfig{AccessKey: "rocry"},
 		Aliases: map[string]string{"fast": "smolayer/alpha,mock/beta"},
 	}
-	ts := httptest.NewServer(New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(logs, nil))).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(logs, nil))).HTTP.Handler)
 	t.Cleanup(ts.Close)
 	return ts, logs, func() []map[string]any {
 		mu.Lock()

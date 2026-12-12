@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Stats · smolllm</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fff, #111);
+  --ink: light-dark(#111, #ececea);
+  --muted: light-dark(#656561, #aaa9a5);
+  --line: light-dark(#e4e4e1, #31312f);
+  --soft: light-dark(#f5f5f4, #202020);
+  --bad: light-dark(#b7332d, #ff827a);
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+* { box-sizing: border-box }
+body { background: var(--bg); color: var(--ink); margin: 0; font: 13.5px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif }
+.wrap { max-width: 1120px; margin: auto; padding: 0 20px }
+header { border-bottom: 1px solid var(--line) }
+header .wrap, .toolbar, nav, .share { display: flex; align-items: center }
+header .wrap { height: 48px; gap: 20px }
+.brand { font-weight: 650; letter-spacing: -.02em }
+.tab { line-height: 47px; border-bottom: 2px solid }
+button { margin-left: auto; border: 1px solid var(--line); background: none; color: var(--muted); border-radius: 5px; padding: 5px; cursor: pointer }
+svg { display: block }
+.toolbar { justify-content: space-between; gap: 10px; flex-wrap: wrap; margin: 24px 0 16px }
+h1, h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.02em }
+h1 { font-size: 21px }
+small, p { color: var(--muted); font-size: 12px }
+small, strong, td, .date { font-family: var(--mono); font-variant-numeric: tabular-nums }
+.date { color: var(--muted); font-size: 12px; margin-top: 2px }
+nav { font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; gap: 2px }
+a { color: var(--muted); text-decoration: none; padding: 4px 13px; border-radius: 4px }
+a:hover, button:hover, tbody tr:hover { background: var(--soft) }
+a[aria-current] { color: var(--bg); background: var(--ink) }
+.summary { display: grid; grid-template-columns: repeat(6, 1fr); background: var(--line); gap: 1px; border: 1px solid var(--line); border-radius: 6px; overflow: hidden }
+.summary div { background: var(--bg); padding: 11px 14px; min-width: 0 }
+.summary span, th, td::before { font: 500 10.5px/1.4 system-ui, sans-serif; letter-spacing: .045em; color: var(--muted); text-transform: uppercase }
+strong { font-size: 20px; font-weight: 500; display: block; margin-top: 2px }
+section { margin-top: 26px }
+h2 { margin-bottom: 8px }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px }
+th, td { text-align: right; padding: 8px 10px }
+td { border-top: 1px solid var(--line) }
+th:first-child, td:first-child { text-align: left; width: 28%; overflow-wrap: anywhere }
+td:last-child { width: 19% }
+.bad { color: var(--bad) }
+.share { gap: 10px; justify-content: flex-end }
+.track { background: var(--soft); height: 6px; flex: 1; border-radius: 2px }
+.track i { background: var(--muted); height: 100%; display: block; border-radius: inherit }
+.share small { width: 6ch; text-align: right }
+p { margin: 20px 0 32px }
+.empty { text-align: center; padding: 44px 0 }
+@media (max-width: 860px) {
+  .summary { grid-template-columns: repeat(3, 1fr) }
+  th, td { padding: 7px 5px }
+}
+@media (max-width: 700px) {
+  .wrap { padding: 0 14px }
+  .toolbar { margin-top: 16px }
+  .summary div { padding: 8px 9px }
+  strong { font-size: 16px }
+  table, tbody { display: block }
+  thead { display: none }
+  tbody tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 12px 0; border-top: 1px solid var(--line) }
+  td { text-align: left; border: 0; padding: 0 }
+  td:first-child, td:last-child { grid-column: 1 / -1; width: auto }
+  td:first-child { font-weight: 600 }
+  td[data-label]::before { content: attr(data-label); display: block; margin-bottom: 1px }
+}
+@media (max-width: 400px) {
+  .summary { grid-template-columns: repeat(2, 1fr) }
+}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+  <span class="brand">smolllm</span><span class="tab">stats</span>
+  <button type="button" aria-label="Toggle color theme" title="Toggle color theme">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+      <circle cx="8" cy="8" r="6.3"/><path fill="currentColor" d="M8 2a6 6 0 0 1 0 12Z"/>
+    </svg>
+  </button>
+</div></header>
+<script>
+const root = document.documentElement
+root.style.colorScheme = localStorage.getItem('theme') || 'light dark'
+document.querySelector('button').onclick = () => {
+  const dark = root.style.colorScheme === 'dark' ||
+    (root.style.colorScheme === 'light dark' && matchMedia('(prefers-color-scheme: dark)').matches)
+  root.style.colorScheme = dark ? 'light' : 'dark'
+  localStorage.setItem('theme', root.style.colorScheme)
+}
+</script>
+<main class="wrap">
+<div class="toolbar">
+  <div>
+    <h1>Usage</h1>
+    <div class="date">{{if and .First (ne .First .Last)}}{{.First}} – {{end}}{{.Last}} UTC</div>
+  </div>
+  <nav aria-label="Date range">
+    <a href="?range=today" {{if eq .Window "today"}}aria-current="page"{{end}}>Today</a>
+    <a href="?range=7d" {{if eq .Window "7d"}}aria-current="page"{{end}}>7d</a>
+    <a href="?range=30d" {{if eq .Window "30d"}}aria-current="page"{{end}}>30d</a>
+    <a href="?range=all" {{if eq .Window "all"}}aria-current="page"{{end}}>All</a>
+  </nav>
+</div>
+{{define "tokens"}}<span title="{{count .}} tokens">{{compact .}}</span>{{end}}
+{{with .Total}}
+<div class="summary">
+  <div><span>Attempts</span><strong>{{count .Attempts}}</strong></div>
+  <div><span>Total tokens</span><strong title="{{count .Tokens}}">{{compact .Tokens}}</strong></div>
+  <div><span>Input</span><strong title="{{count .Input}}">{{compact .Input}}</strong></div>
+  <div><span>Cached</span><strong title="{{count .Cached}}">{{compact .Cached}}</strong></div>
+  <div><span>Output</span><strong title="{{count .Output}}">{{compact .Output}}</strong></div>
+  <div><span>Failure rate</span><strong title="{{count .Failed}} failed">{{.FailureRate}}</strong></div>
+</div>
+{{end}}
+{{if .Total.Attempts}}
+{{range .Tables}}
+<section>
+  <h2>By {{.Label}}</h2>
+  <table aria-label="By {{.Label}}">
+    <thead><tr><th>{{.Label}}</th><th>Attempts</th><th>Failed</th><th>Input</th><th>Cached</th><th>Output</th><th>Total</th><th>Token share</th></tr></thead>
+    <tbody>
+    {{range .Rows}}
+      <tr>
+        <td>{{.Name}}</td>
+        <td data-label="Attempts">{{count .Attempts}}</td>
+        <td data-label="Failed" {{if .Failed}}class="bad"{{end}} title="{{count .Failed}} failed">{{.FailureRate}}</td>
+        <td data-label="Input">{{template "tokens" .Input}}</td>
+        <td data-label="Cached">{{template "tokens" .Cached}}</td>
+        <td data-label="Output">{{template "tokens" .Output}}</td>
+        <td data-label="Total">{{template "tokens" .Tokens}}</td>
+        <td><div class="share"><div class="track"><i style="width:{{.Share}}%"></i></div><small>{{percent .Share}}</small></div></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</section>
+{{end}}
+<p>Chat and embeddings · Retries and fallbacks count as separate attempts. Input excludes cached tokens.{{if .Total.Estimated}} Estimated usage on {{count .Total.Estimated}} of {{count .Total.Attempts}} attempts.{{end}}</p>
+{{else}}
+<p class="empty">No chat or embedding attempts in this period.</p>
+{{end}}
+</main>
+</body>
+</html>

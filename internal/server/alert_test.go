@@ -39,7 +39,7 @@ func TestExhaustedChainPushesOneNotice(t *testing.T) {
 		Aliases: map[string]string{"triage": "mock/marvin-7b"},
 		Alert:   config.AlertConfig{Voii: voii},
 	}
-	ts := httptest.NewServer(New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	call := func() int {
@@ -101,7 +101,7 @@ func TestRefusedProviderPushesOneNoticeAlthoughCallsRecover(t *testing.T) {
 		Aliases: map[string]string{"complex": "dead/astra, dead/sol, mock/terra"},
 		Alert:   config.AlertConfig{Voii: voii},
 	}
-	ts := httptest.NewServer(New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
+	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
 	t.Cleanup(ts.Close)
 
 	call := func() {

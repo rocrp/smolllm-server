@@ -62,7 +62,7 @@ func newImageRig(t *testing.T, imageTimeout time.Duration, reply http.HandlerFun
 		Aliases:      map[string]string{"fast": "smolayer/alpha"},
 		ImageAliases: map[string]string{"cover": "smolayer/codex/gpt-image-2"},
 	}
-	g.ts = httptest.NewServer(New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(g.logs, nil))).HTTP.Handler)
+	g.ts = httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(g.logs, nil))).HTTP.Handler)
 	t.Cleanup(g.ts.Close)
 	return g
 }

@@ -47,7 +47,7 @@ func TestChatCompletions_PayloadTooLargeFallsBack(t *testing.T) {
 			t.Setenv("MOCK_BASE_URL", upstream.URL)
 			t.Setenv("MOCK_API_KEY", "test-key")
 			cfg := &config.Config{Server: config.ServerConfig{AccessKey: "rocry"}, Aliases: map[string]string{"fast": "mock/alpha,mock/beta"}}
-			ts := httptest.NewServer(New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
+			ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil))).HTTP.Handler)
 			t.Cleanup(ts.Close)
 			resp := postChat(t, ts, fmt.Sprintf(`{"model":"fast","stream":%t,"messages":[{"role":"user","content":"hi"}]}`, streaming))
 			defer resp.Body.Close()

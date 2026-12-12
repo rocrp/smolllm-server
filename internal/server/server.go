@@ -32,7 +32,7 @@ type Server struct {
 // New builds the HTTP server, mux, and middleware chain. The store is the
 // single source of truth for live config; pass the same store to the SIGHUP
 // reloader in main so handlers see updates without a restart.
-func New(store *config.Store, logger *slog.Logger) *Server {
+func New(store *config.Store, logger *slog.Logger, usage *ledger.Ledger) *Server {
 	cfg := store.Get()
 
 	mux := http.NewServeMux()
@@ -48,7 +48,7 @@ func New(store *config.Store, logger *slog.Logger) *Server {
 	h := &handlers{
 		store:  store,
 		logger: logger,
-		ledger: ledger.New(),
+		ledger: usage,
 		client: smolllm.New(smolllm.WithLogger(logger), smolllm.WithLegBudget(legBudget), smolllm.WithTimeout(0)),
 		alerts: alert.New(alert.Voii(func() string { return store.Get().Alert.Voii }, logger)),
 	}
@@ -59,16 +59,16 @@ func New(store *config.Store, logger *slog.Logger) *Server {
 	// Protected routes — auth middleware reads the keys from the store per
 	// request, so a reload that adds or revokes a key takes effect immediately.
 	// The key's name rides the request note into the log line and the ledger.
-	authMW := auth.Middleware(
-		func() map[string]string { return store.Get().Keys() },
-		func(r *http.Request, name string) { noteFor(r).key = name },
-	)
+	keys := func() map[string]string { return store.Get().Keys() }
+	onAuth := func(r *http.Request, name string) { noteFor(r).key = name }
+	authMW := auth.Middleware(keys, onAuth)
 	mux.Handle("POST /v1/chat/completions", authMW(http.HandlerFunc(h.chat)))
 	mux.Handle("POST /v1/images/generations", authMW(h.images(imageGenerations)))
 	mux.Handle("POST /v1/images/edits", authMW(h.images(imageEdits)))
 	mux.Handle("POST /v1/embeddings", authMW(http.HandlerFunc(h.embeddings)))
 	mux.Handle("GET /v1/models", authMW(http.HandlerFunc(h.models)))
 	mux.Handle("GET /stats", authMW(http.HandlerFunc(h.stats)))
+	mux.Handle("GET /stats/{$}", auth.Browser(keys, onAuth, http.HandlerFunc(h.statsPage)))
 
 	wrapped := chain(mux, recoverMW(logger), logMW(logger))
 

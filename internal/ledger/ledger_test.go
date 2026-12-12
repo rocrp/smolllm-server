@@ -1,7 +1,7 @@
 package ledger
 
 import (
-	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -9,132 +9,61 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// attempt builds the record smolllm-go hands the hook. Usage.Total is derived by
-// the library from its parts, so it is spelled out here the same way.
-func attempt(provider, modelName string, usage smolllm.Usage, err error) smolllm.Attempt {
-	record := smolllm.Attempt{
-		Provider:   provider,
-		Model:      provider + "/" + modelName,
-		ModelName:  modelName,
-		APIKeyHint: "sk-…cafe",
-		Retry:      0,
-		Usage:      usage,
-		Duration:   time.Second,
-		TTFT:       time.Millisecond,
-		Err:        nil,
-	}
-	if err != nil {
-		record.Err = &smolllm.LegError{
-			Provider:    provider,
-			Model:       record.Model,
-			ModelName:   modelName,
-			APIKeyHint:  record.APIKeyHint,
-			Retry:       0,
-			StatusCode:  401,
-			Disposition: smolllm.DispositionAdvance,
-			Err:         err,
-		}
-	}
-	return record
-}
-
-func usage(input, output, cacheRead, reasoning int, estimated bool) smolllm.Usage {
-	return smolllm.Usage{
-		Input:     input,
-		Output:    output,
-		CacheRead: cacheRead,
-		Reasoning: reasoning,
-		Total:     input + output + cacheRead,
-		Estimated: estimated,
-	}
-}
-
-func TestLedgerAggregatesAttempts(t *testing.T) {
+func TestLedgerSurvivesRestartAndAccumulatesRetries(t *testing.T) {
 	t.Parallel()
+	path := filepath.Join(t.TempDir(), "stats.db")
+	l, err := Open(path)
+	require.NoError(t, err)
+	at := time.Date(2026, 10, 2, 7, 0, 0, 0, time.FixedZone("SGT", 8*3600))
+	failed := smolllm.Attempt{
+		Provider: "mock", ModelName: "alpha", Err: &smolllm.LegError{StatusCode: 429},
+		Usage: smolllm.Usage{Input: 5, Estimated: true},
+	}
+	require.NoError(t, l.Record(at, "default", "fast", failed))
+	require.NoError(t, l.Close())
 
-	ledger := New()
-	ledger.Record("default", "fast", attempt("mock", "marvin-7b", usage(11, 7, 4, 3, false), nil))
-	ledger.Record("default", "fast", attempt("mock", "marvin-7b", usage(5, 0, 0, 0, true), errors.New("upstream failed")))
+	l, err = Open(path)
+	require.NoError(t, err)
+	defer l.Close()
+	retry := smolllm.Attempt{
+		Provider: "mock", ModelName: "alpha", Retry: 1,
+		Usage: smolllm.Usage{Input: 11, CacheRead: 4, Output: 7, Reasoning: 3},
+	}
+	require.NoError(t, l.Record(at.Add(time.Second), "default", "fast", retry))
+	require.NoError(t, l.Record(at.Add(45*24*time.Hour), "default", "fast", retry))
 
+	buckets, err := l.Snapshot("", "2026-10-01")
+	require.NoError(t, err)
 	require.Equal(t, []Bucket{{
-		Day:               time.Now().UTC().Format(time.DateOnly),
-		Key:               "default",
-		Alias:             "fast",
-		Provider:          "mock",
-		Model:             "marvin-7b",
-		Requests:          2,
-		Failures:          1,
-		InputTokens:       16,
-		CacheReadTokens:   4,
-		OutputTokens:      7,
-		ReasoningTokens:   3,
-		EstimatedRequests: 1,
-	}}, ledger.Snapshot())
-}
-
-// The library reports Input with cache reads taken out and Output with reasoning
-// left in, so the ledger must not double-count either against the total.
-func TestLedgerKeepsCachedAndReasoningTokensSeparate(t *testing.T) {
-	t.Parallel()
-
-	ledger := New()
-	ledger.Record("default", "fast", attempt("mock", "marvin-7b", usage(10, 20, 90, 15, false), nil))
-
-	bucket := ledger.Snapshot()[0]
-	require.Equal(t, 10, bucket.InputTokens)
-	require.Equal(t, 90, bucket.CacheReadTokens)
-	require.Equal(t, 20, bucket.OutputTokens)
-	require.Equal(t, 15, bucket.ReasoningTokens)
-}
-
-func TestLedgerCountsEveryRetryOfOneLeg(t *testing.T) {
-	t.Parallel()
-
-	ledger := New()
-	for retry := range 3 {
-		record := attempt("mock", "marvin-7b", usage(4, 0, 0, 0, true), errors.New("overloaded"))
-		record.Retry = retry
-		ledger.Record("default", "fast", record)
-	}
-
-	bucket := ledger.Snapshot()[0]
-	require.Equal(t, 3, bucket.Requests)
-	require.Equal(t, 3, bucket.Failures)
-	require.Equal(t, 12, bucket.InputTokens)
+		Day: "2026-10-01", Key: "default", Alias: "fast", Provider: "mock", Model: "alpha",
+		Requests: 2, Failures: 1, InputTokens: 16, CacheReadTokens: 4,
+		OutputTokens: 7, ReasoningTokens: 3, EstimatedRequests: 1,
+	}}, buckets)
+	recent, err := l.Snapshot("2026-11-15", "2026-11-15")
+	require.NoError(t, err)
+	require.Len(t, recent, 1)
+	require.Equal(t, 1, recent[0].Requests)
 }
 
 func TestLedgerSeparatesKeyAliasAndServedModel(t *testing.T) {
 	t.Parallel()
-
-	ledger := New()
+	l, err := Open(":memory:")
+	require.NoError(t, err)
+	defer l.Close()
 	for _, event := range []struct {
-		key   string
-		alias string
-		model string
+		key, alias, provider, model string
 	}{
-		{key: "default", alias: "fast", model: "alpha"},
-		{key: "default", alias: "mock/alpha", model: "alpha"},
-		{key: "default", alias: "fast", model: "beta"},
-		{key: "rctlsr", alias: "fast", model: "alpha"},
+		{"default", "fast", "mock", "alpha"},
+		{"default", "mock/alpha", "mock", "alpha"},
+		{"default", "fast", "mock", "beta"},
+		{"default", "fast", "other", "beta"},
+		{"rctlsr", "fast", "mock", "alpha"},
 	} {
-		ledger.Record(event.key, event.alias, attempt("mock", event.model, usage(0, 0, 0, 0, false), nil))
+		require.NoError(t, l.Record(time.Unix(0, 0), event.key, event.alias,
+			smolllm.Attempt{Provider: event.provider, ModelName: event.model}))
 	}
-
-	buckets := ledger.Snapshot()
-	require.Len(t, buckets, 4)
-	require.Equal(t, "rctlsr", buckets[3].Key, "sorted by day, then key")
-}
-
-func TestLedgerPrunesExpiredBuckets(t *testing.T) {
-	t.Parallel()
-
-	now := time.Now().UTC()
-	ledger := New()
-	ledger.recordAt(now.Add(-retention-24*time.Hour), "default", "old",
-		attempt("mock", "old", usage(0, 0, 0, 0, false), nil))
-	ledger.recordAt(now, "default", "current", attempt("mock", "current", usage(0, 0, 0, 0, false), nil))
-
-	buckets := ledger.Snapshot()
-	require.Len(t, buckets, 1)
-	require.Equal(t, "current", buckets[0].Alias)
+	buckets, err := l.Snapshot("", "1970-01-01")
+	require.NoError(t, err)
+	require.Len(t, buckets, 5)
+	require.Equal(t, "rctlsr", buckets[4].Key, "sorted by day, then key")
 }

@@ -60,7 +60,7 @@ func newReasoningItemsRig(t *testing.T, upstreamMessages *json.RawMessage) *http
 		Server:  config.ServerConfig{Bind: "127.0.0.1:0", AccessKey: "rocry", LogLevel: "warn"},
 		Aliases: map[string]string{"haas-agent": "mock/codex"},
 	}
-	srv := New(config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	srv := newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 	return ts

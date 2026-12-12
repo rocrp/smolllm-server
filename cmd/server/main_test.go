@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rocry/smolllm-server/internal/config"
+	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/rocry/smolllm-server/internal/server"
 	"github.com/stretchr/testify/require"
 )
@@ -48,7 +49,7 @@ func TestNamedKeys_HotReloadRevokesWithinASecond(t *testing.T) {
 	logs := &syncBuffer{}
 	logger := slog.New(slog.NewTextHandler(logs, nil))
 	store := config.NewStore(path, cfg)
-	srv := server.New(store, logger)
+	srv := server.New(store, logger, testLedger(t))
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 
@@ -106,7 +107,7 @@ func TestEnvFileRotation_HotReloadsProviderKey(t *testing.T) {
 	store := config.NewStore(path, cfg)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	go watchConfig(ctx, store, server.New(store, logger), new(slog.LevelVar), logger)
+	go watchConfig(ctx, store, server.New(store, logger, testLedger(t)), new(slog.LevelVar), logger)
 	require.Eventually(t, func() bool { return strings.Contains(logs.String(), "config auto-reload enabled") },
 		time.Second, 10*time.Millisecond)
 
@@ -115,4 +116,12 @@ func TestEnvFileRotation_HotReloadsProviderKey(t *testing.T) {
 	require.NoError(t, os.Rename(staged, envPath))
 	require.Eventually(t, func() bool { return os.Getenv(name) == "new" },
 		time.Second, 20*time.Millisecond, "the rotated key is live within a second:\n%s", logs.String())
+}
+
+func testLedger(t *testing.T) *ledger.Ledger {
+	t.Helper()
+	l, err := ledger.Open(":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, l.Close()) })
+	return l
 }

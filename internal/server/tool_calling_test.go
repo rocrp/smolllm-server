@@ -61,7 +61,7 @@ func newToolCallRig(t *testing.T, finishReason string, inspect func(map[string]a
 		},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := New(config.NewStore("", cfg), logger)
+	srv := newTestServer(t, config.NewStore("", cfg), logger)
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 	return ts

@@ -105,7 +105,7 @@ func newTestRigWithFinishReason(
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	store := config.NewStore("", cfg)
-	srv := New(store, logger)
+	srv := newTestServer(t, store, logger)
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 	return ts, cfg
@@ -283,7 +283,7 @@ func TestChatCompletions_StreamingWaitErrorUsesTerminalChunk(t *testing.T) {
 		Aliases: map[string]string{"fast": "mock/marvin-7b"},
 	}
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	srv := New(config.NewStore("", cfg), logger)
+	srv := newTestServer(t, config.NewStore("", cfg), logger)
 	ts := httptest.NewServer(srv.HTTP.Handler)
 	t.Cleanup(ts.Close)
 

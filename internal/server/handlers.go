@@ -64,10 +64,11 @@ func (h *handlers) observeFailure(note *requestNote, failure llm.Failure) {
 // Episode, whether or not the chain recovers. Legs of one call run one after
 // another, so the per-call set needs no lock.
 func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
-	record := h.ledger.Hook(key, alias)
 	dialed := map[string]bool{}
 	return func(attempt smolllm.Attempt) {
-		record(attempt)
+		if err := h.ledger.Record(time.Now(), key, alias, attempt); err != nil {
+			h.logger.Error("record usage failed", "key", key, "alias", alias, "error", err)
+		}
 		if dialed[attempt.Provider] || !llm.IsDialFailure(attempt.Err) {
 			return
 		}
