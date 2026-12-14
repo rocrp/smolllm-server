@@ -62,6 +62,11 @@ streaming is never cut by it.
 `openai` legs; other providers may reject unknown fields. smolayer maps the key
 to Codex's prompt cache and session, so give one conversation one stable key.
 
+A request field the server does not model is dropped, not forwarded and not
+reported: `chat_template_kwargs` (`enable_thinking`) never reaches a local leg.
+Turn thinking off with `reasoning_effort: "none"` on the request or `!none` on
+the leg (below).
+
 Each request logs one `msg=request` line with `key` (the name of the access key
 that authenticated it, never the key), `alias` (what the client asked
 for), `model` (the leg that served it, or the last one tried) and `request_id`

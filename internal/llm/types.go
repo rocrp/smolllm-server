@@ -9,8 +9,7 @@ import (
 )
 
 // ChatRequest mirrors the OpenAI Chat Completions request body. Only the fields
-// we actually forward are explicit; the rest is captured in Extras for future
-// pass-through but currently ignored.
+// listed here are read; any other top-level field a client sends is dropped.
 type ChatRequest struct {
 	Model           string                                   `json:"model"`
 	Messages        []openai.ChatCompletionMessageParamUnion `json:"messages"`
