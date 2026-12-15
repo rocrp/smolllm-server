@@ -191,8 +191,12 @@ cmd_reinstall() {
 }
 
 cmd_reload() {
-    build_binary
+    if [[ ! -f "${CONFIG_PATH}" ]]; then
+        echo "✗ ${CONFIG_PATH} missing on $(hostname); check the deployment host" >&2
+        return 1
+    fi
     require_env
+    build_binary
     if ! is_loaded; then
         echo "  ${LABEL} not loaded; bootstrapping"
         link_plist
