@@ -317,3 +317,10 @@ func TestLoad_ImageAliasRefusals(t *testing.T) {
 		})
 	}
 }
+
+func TestUnknownStopOnEmptyAlias(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nstop_on_empty: [typo]\n"), 0600))
+	_, err := Load(path)
+	require.ErrorContains(t, err, "stop_on_empty: unknown alias")
+}

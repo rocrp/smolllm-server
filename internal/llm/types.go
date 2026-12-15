@@ -172,6 +172,7 @@ type ChatCompletionChunk struct {
 }
 
 type ChatStreamError struct {
+	Code    string `json:"code,omitempty"`
 	Message string `json:"message"`
 	Type    string `json:"type"`
 }

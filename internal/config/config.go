@@ -32,8 +32,9 @@ const (
 )
 
 type Config struct {
-	Server  ServerConfig      `yaml:"server"`
-	Aliases map[string]string `yaml:"aliases"`
+	Server      ServerConfig      `yaml:"server"`
+	Aliases     map[string]string `yaml:"aliases"`
+	StopOnEmpty []string          `yaml:"stop_on_empty"`
 	// ImageAliases maps an alias to exactly one smolayer image model, served by
 	// POST /v1/images/generations and /v1/images/edits. Chat aliases and image aliases are separate
 	// namespaces: each route refuses the other's names.
@@ -131,6 +132,11 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateImageAliases(); err != nil {
 		return err
+	}
+	for _, name := range c.StopOnEmpty {
+		if _, ok := c.Aliases[name]; !ok {
+			return fmt.Errorf("stop_on_empty: unknown alias %q", name)
+		}
 	}
 	for name, value := range c.Aliases {
 		if strings.TrimSpace(name) == "" {

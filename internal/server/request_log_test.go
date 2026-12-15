@@ -80,8 +80,9 @@ func newCacheRig(t *testing.T, alpha http.HandlerFunc) (*httptest.Server, *syncB
 
 	logs := &syncBuffer{}
 	cfg := &config.Config{
-		Server:  config.ServerConfig{AccessKey: "rocry"},
-		Aliases: map[string]string{"fast": "smolayer/alpha,mock/beta"},
+		Server:      config.ServerConfig{AccessKey: "rocry"},
+		Aliases:     map[string]string{"fast": "smolayer/alpha,mock/beta", "agent": "smolayer/alpha,mock/beta"},
+		StopOnEmpty: []string{"agent"},
 	}
 	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(logs, nil))).HTTP.Handler)
 	t.Cleanup(ts.Close)
@@ -187,4 +188,41 @@ func TestChatCompletions_InBandStreamErrorFailsOver(t *testing.T) {
 	require.Contains(t, string(data), "beta answer")
 	require.NotContains(t, string(data), "partial")
 	require.Len(t, bodies(), 2)
+}
+
+func TestEmptyTurnPolicy(t *testing.T) {
+	empty := func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}
+	for _, tc := range []struct {
+		name, alias  string
+		alpha        http.HandlerFunc
+		stream, stop bool
+	}{
+		{"blocking", "agent", empty, false, true},
+		{"stream", "agent", empty, true, true},
+		{"ordinary alias", "fast", empty, false, false},
+		{"overload", "agent", rateLimited, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ts, _, bodies := newCacheRig(t, tc.alpha)
+			resp := postChat(t, ts, fmt.Sprintf(`{"model":%q,"stream":%t,"messages":[{"role":"user","content":"hi"}]}`, tc.alias, tc.stream))
+			defer resp.Body.Close()
+			data, err := io.ReadAll(resp.Body)
+			require.NoError(t, err)
+			if tc.stop {
+				require.Contains(t, string(data), `"code":"empty_response"`)
+				require.Len(t, bodies(), 1)
+				if tc.stream {
+					require.Contains(t, string(data), "[DONE]")
+				} else {
+					require.Equal(t, http.StatusBadGateway, resp.StatusCode)
+				}
+			} else {
+				require.Contains(t, string(data), "beta answer")
+				require.Len(t, bodies(), 2)
+			}
+		})
+	}
 }

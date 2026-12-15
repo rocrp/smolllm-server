@@ -63,6 +63,8 @@ func FailureFor(msg *smolllm.AssistantMessage) Failure {
 			Kind:    "invalid_request_error",
 			Message: message,
 		}
+	case errors.Is(leg, smolllm.ErrEmptyResponse):
+		return Failure{Status: http.StatusBadGateway, Code: "empty_response", Kind: "api_error", Message: "upstream returned an empty assistant turn"}
 	case errors.Is(leg, context.DeadlineExceeded):
 		return Failure{
 			Status:  http.StatusGatewayTimeout,

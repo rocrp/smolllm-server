@@ -48,6 +48,9 @@ aliases:
   # answers in prose, which no agent loop can detect.
   agent: deepseek/deepseek-v4-flash,groq/openai/gpt-oss-120b!low,gemini/gemini-3.5-flash-lite
 
+# Stop on a blank turn without tool calls, but keep fallback on overload.
+# stop_on_empty: [agent]
+
 # Image aliases serve POST /v1/images/generations. Exactly one smolayer leg each:
 # an image request is never retried and never falls back, so a failed generation
 # spends its quota once. The names are separate from `aliases` (a clash is refused

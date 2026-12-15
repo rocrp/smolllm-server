@@ -42,6 +42,9 @@ aliases:
   fast: cerebras/qwen-3-235b-a22b-instruct-2507,groq/qwen/qwen3-32b!none,gemini/gemini-flash-latest
   translator: ollama/frob/hy-mt1.5:latest,gemini/gemini-flash-lite-latest
 
+# Optional. List existing chat aliases that should return 502 empty_response
+# on a blank turn instead of trying another model. Overload still falls back.
+# stop_on_empty: [fast]
 image_aliases:                # POST /v1/images/generations and /edits; one smolayer leg each
   zelna-cover: smolayer/codex/gpt-image-2
 
@@ -130,7 +133,7 @@ just logs         # tail ~/Library/Logs/personal.smolllm-server.log
 ### Hot reload
 
 Just edit the YAML — the server picks it up automatically (~200 ms debounce
-via fsnotify). Hot-reloadable: `aliases`, `server.access_key`, `server.access_keys`
+via fsnotify). Hot-reloadable: `aliases`, `stop_on_empty`, `server.access_key`, `server.access_keys`
 (a removed key is refused on the next request),
 `server.log_level`, and the `server.env_file` contents (the file is watched
 too and re-sourced with overwrite, so a rotated provider key takes effect

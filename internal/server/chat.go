@@ -23,16 +23,20 @@ func (h *handlers) chat(w http.ResponseWriter, r *http.Request) {
 	note := noteFor(r)
 	note.alias = req.Model
 
-	if _, isImage := h.cfg().ImageModel(req.Model); isImage {
+	cfg := h.cfg()
+	if _, isImage := cfg.ImageModel(req.Model); isImage {
 		badRequest(w, fmt.Sprintf("%q is an image alias; use POST /v1/images/generations or /v1/images/edits", req.Model))
 		return
 	}
-	turn, opts, err := llm.BuildOptions(&req, h.cfg().ResolveModel)
+	turn, opts, err := llm.BuildOptions(&req, cfg.ResolveModel)
 	if err != nil {
 		badRequest(w, err.Error())
 		return
 	}
-	opts = append(opts, smolllm.WithHook(h.callHook(note.key, req.Model)))
+	opts = append(opts,
+		smolllm.WithStopOnEmpty(slices.Contains(cfg.StopOnEmpty, req.Model)),
+		smolllm.WithHook(h.callHook(note.key, req.Model)),
+	)
 
 	if req.Stream {
 		h.chatStream(w, r, turn, opts, req.Model, req.IncludeUsage())
@@ -196,6 +200,7 @@ func (h *handlers) streamFailure(note *requestNote, frames *chunkWriter, msg *sm
 	h.logger.Warn("stream failed", "status", failure.Status, "error", failure.Message)
 	reason := "error"
 	frames.write(llm.ChatDelta{}, &reason, &llm.ChatStreamError{
+		Code:    failure.Code,
 		Message: failure.Message,
 		Type:    failure.Kind,
 	})
