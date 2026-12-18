@@ -132,3 +132,80 @@ func TestProvidersAndAliasesAreCountedApart(t *testing.T) {
 	}
 	require.Empty(t, *got)
 }
+
+const (
+	hydrogen = "smolayer/google-ai-ultra/gemini-4-hydrogen"
+	apiLeg   = "gemini-server/gemini-4-hydrogen"
+)
+
+// smolllm-server#13: a free leg stalling while the paid leg behind it answers
+// every call. Each call succeeds, yet the third fallback inside 15 minutes
+// pushes one Notice naming both legs, and the rest of the run stays silent.
+func TestSustainedFallbackNotifiesOnce(t *testing.T) {
+	t.Parallel()
+	w, got := record(t)
+	start := at(t, "2026-12-18 11:40:00")
+	for i := range 20 {
+		w.FellBack(Fallback{At: start.Add(time.Duration(i) * 5 * time.Minute), Key: "default", Alias: "balance",
+			From: hydrogen, To: apiLeg, Paid: true, Message: "leg budget exceeded before the response started (45s)"})
+		if i == 1 {
+			require.Empty(t, *got, "two fallbacks are a blip")
+		}
+	}
+	require.Len(t, *got, 1)
+	require.Equal(t, "smolllm: "+hydrogen+" is falling back to "+apiLeg+" (paid)", (*got)[0].Title)
+	require.Contains(t, (*got)[0].Body, "leg budget exceeded")
+	require.False(t, (*got)[0].Passive)
+}
+
+// Today's two stalls 48 s apart (11:49:55, 11:50:43) are not yet an Episode.
+func TestTwoFallbacksDoNotNotify(t *testing.T) {
+	t.Parallel()
+	w, got := record(t)
+	for _, clock := range []string{"11:49:55", "11:50:43"} {
+		w.FellBack(Fallback{At: at(t, "2026-12-18 "+clock), From: hydrogen, To: apiLeg})
+	}
+	require.Empty(t, *got)
+}
+
+// The leg answering between fallbacks is still flapping: no recovery until it
+// answers after half an hour without one, and then exactly one, after which
+// a new run notifies again.
+func TestRecoveryNeedsQuietThenAnAnswer(t *testing.T) {
+	t.Parallel()
+	w, got := record(t)
+	start := at(t, "2026-12-18 12:00:00")
+	for i := range 3 {
+		w.FellBack(Fallback{At: start.Add(time.Duration(i) * time.Minute), From: hydrogen, To: apiLeg})
+	}
+	require.Len(t, *got, 1)
+	last := start.Add(2 * time.Minute)
+
+	w.Answered(hydrogen, last.Add(time.Minute))
+	w.Answered(apiLeg, last.Add(40*time.Minute))
+	w.Answered(hydrogen, last.Add(29*time.Minute))
+	require.Len(t, *got, 1, "an answer inside Quiet does not end the Episode")
+
+	w.Answered(hydrogen, last.Add(31*time.Minute))
+	require.Len(t, *got, 2)
+	require.Equal(t, "smolllm: "+hydrogen+" recovered", (*got)[1].Title)
+	require.Contains(t, (*got)[1].Body, "3 calls")
+	require.True(t, (*got)[1].Passive)
+
+	w.Answered(hydrogen, last.Add(32*time.Minute))
+	require.Len(t, *got, 2, "one recovery per Episode")
+	for i := range 3 {
+		w.FellBack(Fallback{At: last.Add(time.Hour + time.Duration(i)*time.Minute), From: hydrogen, To: apiLeg})
+	}
+	require.Len(t, *got, 3, "a new run is a new Episode")
+}
+
+// A leg that never reached the threshold has nothing to recover from.
+func TestNoRecoveryWithoutANotice(t *testing.T) {
+	t.Parallel()
+	w, got := record(t)
+	start := at(t, "2026-12-18 12:00:00")
+	w.FellBack(Fallback{At: start, From: hydrogen, To: apiLeg})
+	w.Answered(hydrogen, start.Add(time.Hour))
+	require.Empty(t, *got)
+}

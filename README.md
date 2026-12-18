@@ -11,7 +11,7 @@ internal/config/    YAML loader, env-file loader, alias resolution
 internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` suffix, shared by config and adapter
-internal/alert/     one phone Notice per alias outage (Episode), sent through voii
+internal/alert/     one phone Notice per alias, provider or fallback Episode, sent through voii
 internal/ledger/    SQLite daily usage buckets
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
 internal/apierr/    OpenAI-style error envelope
@@ -50,6 +50,7 @@ image_aliases:                # POST /v1/images/generations and /edits; one smol
 
 alert:
   voii: /Users/rocry/.local/bin/voii   # empty = no Notice (each one that would fire is logged)
+  paid: [gemini-server, gemini-rclv]   # providers that bill; a fallback counts only onto these (empty = any)
 ```
 
 At least one key is required: `access_key`, `access_keys`, or both (the union
@@ -350,6 +351,21 @@ shared upstream going away: on 2026-12-04 smolayer was down for 40 minutes, the
 502s were spread over four aliases and aliases with a direct `openai/` leg
 recovered, so no alias reached three (#11). A reply of any status, a stall, and
 the image routes (which bypass the chain) do not count.
+
+A leg counts on its own too, as `provider/model` (the name in the `leg failed`
+log line): a call that a later leg answered after this leg failed counts one
+fallback for it, however often it was retried. Three such calls inside 15
+minutes push one Notice naming the leg and the leg that answered instead, with
+the same 30-minute Episode rule. This is the case where every call succeeds but
+not where its chain wanted: on 2026-12-18 Ultra `gemini-4-hydrogen` stalled for
+the 45 s leg budget on each call and the paid Gemini API leg answered (#13).
+`alert.paid` lists the providers that bill (`gemini-server`, not a leg); when it
+is set, only a call answered by one of them counts and the Notice marks that leg
+`(paid)`; empty, every fallback counts. A Dial failure counts for its provider,
+not here, and a leg aborted by the caller or a rejected request never counts.
+When a leg in a notified Episode answers a call after 30 minutes without a
+fallback, a passive recovery Notice says so and ends the Episode; a leg that
+answers between fallbacks is still flapping and stays in it.
 
 State is process-local and resets on Reload. The log line is `alert pushed` /
 `alert push failed`.

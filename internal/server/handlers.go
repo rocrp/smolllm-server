@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
@@ -21,7 +22,7 @@ type handlers struct {
 	// client is built once and shared: it owns the key/endpoint balancer, so a
 	// per-request client would restart key rotation on every call.
 	client *smolllm.Client
-	// alerts turns repeated failed calls of one alias into one Notice.
+	// alerts turns a run of failed calls, Dial failures or fallbacks into one Notice.
 	alerts *alert.Watcher
 }
 
@@ -61,21 +62,62 @@ func (h *handlers) observeFailure(note *requestNote, failure llm.Failure) {
 
 // callHook observes each leg of one call as it ends: the Ledger records it, and
 // the call's first Dial failure on each provider counts toward that provider's
-// Episode, whether or not the chain recovers. Legs of one call run one after
-// another, so the per-call set needs no lock.
+// Episode, whether or not the chain recovers. When a leg answers, every other
+// leg that failed earlier in the call counts one fallback toward its own
+// Episode (Dial failures excepted: their provider already counts them), and
+// the answering leg may close its own. Legs of one call run one after another,
+// so the per-call state needs no lock.
 func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
 	dialed := map[string]bool{}
+	var failed []alert.Fallback
 	return func(attempt smolllm.Attempt) {
-		if err := h.ledger.Record(time.Now(), key, alias, attempt); err != nil {
+		now := time.Now()
+		if err := h.ledger.Record(now, key, alias, attempt); err != nil {
 			h.logger.Error("record usage failed", "key", key, "alias", alias, "error", err)
 		}
-		if dialed[attempt.Provider] || !llm.IsDialFailure(attempt.Err) {
+		leg := attempt.Model // provider/model, as the `leg failed` log line names it
+		if !attempt.Failed() {
+			h.alerts.Answered(leg, now)
+			h.fellBack(failed, leg, attempt.Provider, now)
+			return
+		}
+		if attempt.Err.Disposition == smolllm.DispositionAbort {
+			return
+		}
+		if !llm.IsDialFailure(attempt.Err) {
+			i := slices.IndexFunc(failed, func(f alert.Fallback) bool { return f.From == leg })
+			if i < 0 {
+				i = len(failed)
+				failed = append(failed, alert.Fallback{Key: key, Alias: alias, From: leg})
+			}
+			failed[i].Message = attempt.Err.Error()
+			return
+		}
+		if dialed[attempt.Provider] {
 			return
 		}
 		dialed[attempt.Provider] = true
 		h.alerts.Unreachable(alert.DialFailure{
-			At: time.Now(), Key: key, Alias: alias, Provider: attempt.Provider, Message: attempt.Err.Error(),
+			At: now, Key: key, Alias: alias, Provider: attempt.Provider, Message: attempt.Err.Error(),
 		})
+	}
+}
+
+// fellBack counts each leg that failed before leg `to` answered the call. With
+// alert.paid set only a call that landed on a paid provider counts; empty, every
+// fallback does.
+func (h *handlers) fellBack(failed []alert.Fallback, to, provider string, at time.Time) {
+	paidList := h.cfg().Alert.Paid
+	paid := slices.Contains(paidList, provider)
+	if len(paidList) > 0 && !paid {
+		return
+	}
+	for _, f := range failed {
+		if f.From == to {
+			continue // the same leg answered on a retry: not a fallback
+		}
+		f.At, f.To, f.Paid = at, to, paid
+		h.alerts.FellBack(f)
 	}
 }
 
