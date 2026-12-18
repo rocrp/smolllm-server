@@ -177,9 +177,10 @@ Choose Today, 7d (default), 30d or All. Days include today and use UTC.
 - Chat and embeddings count each smolllm-go attempt, including retries and
   fallbacks. A failed leg followed by a successful one gives 2 attempts and a
   50% failure rate. smolayer's internal retries are excluded.
-- Images count one attempt per request sent to smolayer, with 0 tokens, in the
-  bucket a chat leg on the same smolayer model uses. A request with `n > 1`
-  still counts once. A failure is any request whose client got no 2xx, so a
+- An image request sent to smolayer counts once, with 0 tokens, in the bucket a
+  chat leg on the same smolayer model uses, so it shows in the Model and
+  Provider tables and the totals; per-key and per-alias counts are in JSON
+  `GET /stats`. A request with `n > 1` still counts once. A failure is any request whose client got no 2xx, so a
   failed image request (499, 504, smolayer's 502 `image_result_unknown`) may
   still have been billed. Requests refused before the upstream call are not
   counted. Images delivered = attempts − failures.

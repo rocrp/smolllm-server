@@ -380,7 +380,7 @@ func TestImages_LocallyRefusedRequestsWriteNoRow(t *testing.T) {
 	require.Empty(t, g.stats(t))
 }
 
-// The server's own 504 and a 502 for a reply it would not relay are failures:
+// A call with no reply from smolayer, here the server's own 504, is a failure:
 // the client got no image, even if smolayer may already have billed one.
 func TestImages_TransportFailuresCountAsFailures(t *testing.T) {
 	g := newImageRig(t, 100*time.Millisecond, func(_ http.ResponseWriter, r *http.Request) {

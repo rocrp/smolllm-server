@@ -10,6 +10,9 @@ served provider/model. Record each smolllm-go attempt when it finishes. Render
 model and provider totals from the same buckets. Split smolayer's nested model
 spec only for display. Keep the original fields for the JSON API.
 
+2026-12-18 (#15): image requests, which bypass smolllm-go, count once each with
+no tokens in the same buckets; a failure is any request whose client got no 2xx.
+
 ## Why
 
 - The router sees direct legs, fallback order and caller identity. smolayer
