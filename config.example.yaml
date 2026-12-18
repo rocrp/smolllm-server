@@ -62,5 +62,9 @@ image_aliases:
 # A Notice to the phone when one alias keeps failing for every leg: 3 failed
 # (5xx) calls in 10 min, then silent until it has been quiet for 30 min.
 # Empty or absent = off; each Notice that would fire is logged instead.
+# A leg that keeps failing while a later leg answers (3 calls in 15 min) also
+# pushes one Notice, and a quiet recovery line once it answers again. paid lists
+# the providers that bill: when set, only a fallback onto one of them counts.
 alert:
   voii: /Users/rocry/.local/bin/voii
+  # paid: [gemini-server, gemini-rclv]

@@ -44,9 +44,12 @@ type Config struct {
 
 // AlertConfig says where a Notice goes when an alias keeps failing
 // (internal/alert). Voii is the `voii` binary; empty turns Notices off, and
-// every one that would have fired is logged instead.
+// every one that would have fired is logged instead. Paid names the providers
+// whose legs bill: when set, a leg falling back counts only if a paid leg
+// answered; empty, every fallback counts.
 type AlertConfig struct {
-	Voii string `yaml:"voii"`
+	Voii string   `yaml:"voii"`
+	Paid []string `yaml:"paid"`
 }
 
 // DefaultKeyName names server.access_key in Keys, the request log and /stats.
@@ -132,6 +135,11 @@ func (c *Config) Validate() error {
 	}
 	if err := c.validateImageAliases(); err != nil {
 		return err
+	}
+	for _, provider := range c.Alert.Paid {
+		if strings.TrimSpace(provider) == "" || strings.ContainsAny(provider, " \t/,") {
+			return fmt.Errorf("alert.paid: %q must be a provider name such as gemini-server, without slash or space", provider)
+		}
 	}
 	for _, name := range c.StopOnEmpty {
 		if _, ok := c.Aliases[name]; !ok {
