@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/rocry/smolllm-server/internal/config"
+	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/stretchr/testify/require"
 )
 
@@ -323,4 +324,71 @@ func TestModels_ListsImageAliasesWithTheirOperation(t *testing.T) {
 		got[m.ID] = m.SupportedOperations
 	}
 	require.Equal(t, map[string][]string{"fast": nil, "cover": {"images.generations", "images.edits"}}, got)
+}
+
+// stats reads the Ledger through GET /stats, as a client of the dashboard does.
+func (g *imageRig) stats(t *testing.T) []ledger.Bucket {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, g.ts.URL+"/stats", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer rocry")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var out struct {
+		Buckets []ledger.Bucket `json:"buckets"`
+	}
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&out))
+	return out.Buckets
+}
+
+// Generations and edits share one bucket shaped like a chat leg on smolayer:
+// requests and failures, no tokens. A failure is any reply that is not a 2xx.
+func TestImages_CountsEachRequestSentToSmolayerInTheLedger(t *testing.T) {
+	var g *imageRig
+	g = newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) {
+		if len(g.seen()) == 2 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"message":"no image slot free","code":"image_capacity_exhausted"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, coverReply)
+	})
+	require.Equal(t, http.StatusOK, readStatus(g.post(t, "/v1/images/generations", coverRequest)))
+	require.Equal(t, http.StatusTooManyRequests, readStatus(g.post(t, "/v1/images/edits", editRequest)))
+
+	buckets := g.stats(t)
+	require.Len(t, buckets, 1)
+	require.Equal(t, ledger.Bucket{
+		Day: time.Now().UTC().Format(time.DateOnly), Key: "default", Alias: "cover",
+		Provider: "smolayer", Model: "codex/gpt-image-2", Requests: 2, Failures: 1,
+	}, buckets[0])
+}
+
+// A request the server refuses before calling smolayer writes no row, as a chat
+// request with no attempt writes none.
+func TestImages_LocallyRefusedRequestsWriteNoRow(t *testing.T) {
+	g := newImageRig(t, config.DefaultImageTimeout, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, coverReply)
+	})
+	require.Equal(t, http.StatusBadRequest, readStatus(g.post(t, "/v1/images/generations", `{"model":"fast","prompt":"x"}`)))
+	require.Equal(t, http.StatusBadRequest, readStatus(g.post(t, "/v1/images/generations", `prompt=x`)))
+	t.Setenv("SMOLAYER_API_KEY", "")
+	require.Equal(t, http.StatusInternalServerError, readStatus(g.post(t, "/v1/images/generations", coverRequest)))
+	require.Empty(t, g.seen())
+	require.Empty(t, g.stats(t))
+}
+
+// The server's own 504 and a 502 for a reply it would not relay are failures:
+// the client got no image, even if smolayer may already have billed one.
+func TestImages_TransportFailuresCountAsFailures(t *testing.T) {
+	g := newImageRig(t, 100*time.Millisecond, func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	})
+	require.Equal(t, http.StatusGatewayTimeout, readStatus(g.post(t, "/v1/images/generations", coverRequest)))
+	buckets := g.stats(t)
+	require.Len(t, buckets, 1)
+	require.Equal(t, 1, buckets[0].Requests)
+	require.Equal(t, 1, buckets[0].Failures)
 }

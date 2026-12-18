@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/rocry/smolllm-server/internal/apierr"
 	"github.com/rocry/smolllm-server/internal/config"
@@ -112,6 +113,7 @@ func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageO
 	}
 
 	reply, status, contentType, err := roundTripBounded(req)
+	h.countImage(note, spec, err != nil || status < 200 || status > 299)
 	if err != nil {
 		h.writeImageTransportFailure(w, r, err)
 		return
@@ -123,6 +125,17 @@ func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageO
 	w.WriteHeader(status)
 	if _, err := w.Write(reply); err != nil {
 		h.logger.Warn("write images response failed", "error", err)
+	}
+}
+
+// countImage records one request that reached smolayer in the Ledger, in the
+// bucket a chat leg on the same smolayer model would use. A failure is any
+// request the client gets no 2xx for, so it may still have been billed. Alerts
+// do not see image requests. A failed write is logged and changes no reply.
+func (h *handlers) countImage(note *requestNote, spec string, failed bool) {
+	model := strings.TrimPrefix(spec, config.ImageProvider+"/")
+	if err := h.ledger.Count(time.Now(), note.key, note.alias, config.ImageProvider, model, failed); err != nil {
+		h.logger.Error("record usage failed", "key", note.key, "alias", note.alias, "error", err)
 	}
 }
 

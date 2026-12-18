@@ -74,6 +74,16 @@ func (l *Ledger) Close() error { return l.db.Close() }
 
 // Record runs at attempt completion, including retries and failed legs.
 func (l *Ledger) Record(at time.Time, key, alias string, a smolllm.Attempt) error {
+	return l.add(at, key, alias, a.Provider, a.ModelName, a.Failed(), a.Usage)
+}
+
+// Count records one request that carries no token usage: an image request,
+// billed per image rather than per token.
+func (l *Ledger) Count(at time.Time, key, alias, provider, model string, failed bool) error {
+	return l.add(at, key, alias, provider, model, failed, smolllm.Usage{})
+}
+
+func (l *Ledger) add(at time.Time, key, alias, provider, model string, failed bool, u smolllm.Usage) error {
 	_, err := l.db.Exec(`
 		INSERT INTO bucket (day, key, alias, provider, model, requests, failures,
 			input_tokens, cache_read_tokens, output_tokens, reasoning_tokens, estimated_requests)
@@ -86,8 +96,8 @@ func (l *Ledger) Record(at time.Time, key, alias string, a smolllm.Attempt) erro
 			output_tokens = output_tokens + excluded.output_tokens,
 			reasoning_tokens = reasoning_tokens + excluded.reasoning_tokens,
 			estimated_requests = estimated_requests + excluded.estimated_requests`,
-		at.UTC().Format(time.DateOnly), key, alias, a.Provider, a.ModelName,
-		a.Failed(), a.Usage.Input, a.Usage.CacheRead, a.Usage.Output, a.Usage.Reasoning, a.Usage.Estimated)
+		at.UTC().Format(time.DateOnly), key, alias, provider, model,
+		failed, u.Input, u.CacheRead, u.Output, u.Reasoning, u.Estimated)
 	return err
 }
 

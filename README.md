@@ -176,7 +176,13 @@ Choose Today, 7d (default), 30d or All. Days include today and use UTC.
 
 - Chat and embeddings count each smolllm-go attempt, including retries and
   fallbacks. A failed leg followed by a successful one gives 2 attempts and a
-  50% failure rate. Images and smolayer's internal retries are excluded.
+  50% failure rate. smolayer's internal retries are excluded.
+- Images count one attempt per request sent to smolayer, with 0 tokens, in the
+  bucket a chat leg on the same smolayer model uses. A request with `n > 1`
+  still counts once. A failure is any request whose client got no 2xx, so a
+  failed image request (499, 504, smolayer's 502 `image_result_unknown`) may
+  still have been billed. Requests refused before the upstream call are not
+  counted. Images delivered = attempts − failures.
 - Total tokens = input + cached reads + output. Output includes reasoning.
   Estimates are included. Rows sort by token total.
 - `smolayer/codex/gpt-6.1-terra@fast` contributes to provider `smolayer/codex`
@@ -245,7 +251,8 @@ through unvalidated, since smolayer owns them. `X-Request-ID` is forwarded too.
   call with no reply is the server's own error: 504 `image_timeout` once
   `server.image_timeout` (default 330s) runs out, 499 on a client hang-up, 502
   otherwise, and 502 for a reply over smolayer's 64 MiB bound.
-- Never retried, never failed over, no leg budget, not in the Ledger (tokens only).
+- Never retried, never failed over, no leg budget, no alerts. Counted in the Ledger
+  per request with no tokens (see [Usage](#usage)).
 - Request body capped at 1 MiB on generations and 64 MiB (smolayer's own bound) on edits (413).
   No streaming.
 - A chat alias on these routes, or an image alias on chat, is a 400 before any upstream call.

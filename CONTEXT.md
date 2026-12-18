@@ -1,6 +1,6 @@
 # Domain context
 
-- **Ledger** — SQLite aggregation of chat and embedding attempts in `stats.db` beside config.yaml. Records successes, failures and reported or estimated token usage. Follows smolllm-go's `Usage`: input excludes cache reads, which are counted on their own, and output includes the reasoning tokens counted beside it.
+- **Ledger** — SQLite aggregation of chat and embedding attempts and image requests in `stats.db` beside config.yaml. Records successes, failures and reported or estimated token usage; an image request counts once with no tokens, and fails when its client got no 2xx. Follows smolllm-go's `Usage`: input excludes cache reads, which are counted on their own, and output includes the reasoning tokens counted beside it.
 - **Access key name** — The name a client's key has under `server.access_keys` (`default` for `server.access_key`). The request log and the Ledger carry it; the key itself is never logged.
 - **Stats bucket** — Ledger row keyed by UTC day × access key name × requested alias (or raw model string) × served provider/model.
 - **Reload** — Redeploy of the service process: rebuild, restart, and accept only on a passing health probe. Required for binary or bind changes. Preserves the Ledger.
