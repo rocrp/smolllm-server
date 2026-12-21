@@ -392,3 +392,127 @@ func TestImages_TransportFailuresCountAsFailures(t *testing.T) {
 	require.Equal(t, 1, buckets[0].Requests)
 	require.Equal(t, 1, buckets[0].Failures)
 }
+
+func newImageChainRig(t *testing.T, imageTimeout time.Duration, chain string, paid []string, reply http.HandlerFunc) *imageRig {
+	t.Helper()
+	g := &imageRig{logs: &syncBuffer{}}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			t.Error(err)
+		}
+		g.mu.Lock()
+		g.calls = append(g.calls, imageCall{
+			path: r.URL.Path, auth: r.Header.Get("Authorization"), requestID: r.Header.Get("X-Request-ID"),
+			contentType: r.Header.Get("Content-Type"), body: body,
+		})
+		g.mu.Unlock()
+		reply(w, r)
+	}))
+	t.Cleanup(upstream.Close)
+	t.Setenv("SMOLAYER_BASE_URL", upstream.URL)
+	t.Setenv("SMOLAYER_API_KEY", "smolayer-secret")
+
+	cfg := &config.Config{
+		Server:       config.ServerConfig{AccessKey: "rocry", ImageTimeout: imageTimeout},
+		Aliases:      map[string]string{"fast": "smolayer/alpha"},
+		ImageAliases: map[string]string{"cover": chain},
+		Alert:        config.AlertConfig{Paid: paid},
+	}
+	g.ts = httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(g.logs, nil))).HTTP.Handler)
+	t.Cleanup(g.ts.Close)
+	return g
+}
+
+func TestImages_FallsBackOnlyOnPreExecutionRejections(t *testing.T) {
+	const chain = "smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1"
+	const fallbackReply = `{"created":1761900001,"data":[{"b64_json":"/9j/4AAQ"}]}` + "\n"
+
+	for _, tt := range []struct {
+		name         string
+		status       int
+		body         string
+		wantFallback bool
+	}{
+		{"429 rate_limit_error no code", http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error","code":null,"message":"usage limit reached"}}`, true},
+		{"401 authentication_error", http.StatusUnauthorized, `{"error":{"type":"authentication_error","message":"codex token expired"}}`, true},
+		{"403 upstream_error", http.StatusForbidden, `{"error":{"type":"upstream_error","message":"forbidden"}}`, true},
+		{"404 upstream_error", http.StatusNotFound, `{"error":{"type":"upstream_error","message":"not found"}}`, true},
+		{"503 upstream_error", http.StatusServiceUnavailable, `{"error":{"type":"upstream_error","message":"unavailable"}}`, true},
+		{"429 image_capacity_exhausted", http.StatusTooManyRequests, `{"error":{"type":"rate_limit_error","code":"image_capacity_exhausted","message":"full"}}`, false},
+		{"502 image_result_unknown", http.StatusBadGateway, `{"error":{"type":"upstream_error","code":"image_result_unknown","message":"unknown"}}`, false},
+		{"502 image_upstream_contract_error", http.StatusBadGateway, `{"error":{"type":"upstream_error","code":"image_upstream_contract_error","message":"bad json"}}`, false},
+		{"502 image_refused", http.StatusBadGateway, `{"error":{"type":"upstream_error","code":"image_refused","message":"refused"}}`, false},
+		{"504 image_timeout", http.StatusGatewayTimeout, `{"error":{"type":"upstream_error","code":"image_timeout","message":"timed out"}}`, false},
+		{"400 invalid_request_error", http.StatusBadRequest, `{"error":{"type":"invalid_request_error","message":"bad prompt"}}`, false},
+		{"500 internal_error", http.StatusInternalServerError, `{"error":{"type":"internal_error","message":"panic"}}`, false},
+		{"non-JSON 429", http.StatusTooManyRequests, `<html>rate limited</html>`, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var g *imageRig
+			g = newImageChainRig(t, config.DefaultImageTimeout, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+				if len(g.seen()) == 1 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(tt.status)
+					_, _ = io.WriteString(w, tt.body)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, fallbackReply)
+			})
+			resp := g.post(t, "/v1/images/generations", coverRequest)
+			gotBody := string(readAll(t, resp))
+			calls := g.seen()
+			buckets := g.stats(t)
+			if tt.wantFallback {
+				require.Equal(t, http.StatusOK, resp.StatusCode)
+				require.Equal(t, fallbackReply, gotBody)
+				require.Len(t, calls, 2)
+				require.Contains(t, string(calls[0].body), `"model":"codex/gpt-image-2"`)
+				require.Contains(t, string(calls[1].body), `"model":"gemini/gemini-nano-banana-2.1"`)
+				require.Len(t, buckets, 2)
+			} else {
+				require.Equal(t, tt.status, resp.StatusCode)
+				require.Equal(t, tt.body, gotBody)
+				require.Len(t, calls, 1)
+				require.Len(t, buckets, 1)
+			}
+		})
+	}
+}
+
+func TestImages_EditsFallbackPreservesImagesPayload(t *testing.T) {
+	const chain = "smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1"
+	const fallbackReply = `{"created":1761900001,"data":[{"b64_json":"/9j/4AAQ"}]}` + "\n"
+	var g *imageRig
+	g = newImageChainRig(t, config.DefaultImageTimeout, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+		if len(g.seen()) == 1 {
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"limit reached"}}`)
+			return
+		}
+		_, _ = io.WriteString(w, fallbackReply)
+	})
+	resp := g.post(t, "/v1/images/edits", editRequest)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	require.Equal(t, fallbackReply, string(readAll(t, resp)))
+	calls := g.seen()
+	require.Len(t, calls, 2)
+	require.Equal(t, "/v1/images/edits", calls[1].path)
+	require.Contains(t, string(calls[1].body), `"model":"gemini/gemini-nano-banana-2.1"`)
+	require.Contains(t, string(calls[1].body), `data:image/png;base64,iVBORw0KGgo=`)
+	require.Contains(t, string(calls[1].body), `data:image/jpeg;base64,/9j/4AAQ`)
+}
+
+func TestImages_FallbackRespectsSharedTimeout(t *testing.T) {
+	const chain = "smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1"
+	var g *imageRig
+	g = newImageChainRig(t, 80*time.Millisecond, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+		time.Sleep(100 * time.Millisecond)
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"limit reached"}}`)
+	})
+	resp := g.post(t, "/v1/images/generations", coverRequest)
+	require.Equal(t, http.StatusGatewayTimeout, readStatus(resp))
+	require.Len(t, g.seen(), 1)
+}

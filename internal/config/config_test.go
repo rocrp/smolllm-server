@@ -277,12 +277,26 @@ image_aliases:
   cover: smolayer/codex/gpt-image-2
 `))
 	require.NoError(t, err)
-	model, ok := cfg.ImageModel("cover")
+	models, ok := cfg.ImageModels("cover")
 	require.True(t, ok)
-	require.Equal(t, "smolayer/codex/gpt-image-2", model)
-	_, ok = cfg.ImageModel("fast")
+	require.Equal(t, []string{"smolayer/codex/gpt-image-2"}, models)
+	_, ok = cfg.ImageModels("fast")
 	require.False(t, ok)
 	require.Equal(t, 330*time.Second, cfg.Server.ImageTimeout)
+}
+
+func TestLoad_ImageAliasChain(t *testing.T) {
+	t.Parallel()
+	cfg, err := Load(writeConfig(t, `
+server:
+  access_key: k
+image_aliases:
+  cover: smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1
+`))
+	require.NoError(t, err)
+	models, ok := cfg.ImageModels("cover")
+	require.True(t, ok)
+	require.Equal(t, []string{"smolayer/codex/gpt-image-2", "smolayer/gemini/gemini-nano-banana-2.1"}, models)
 }
 
 func TestLoad_ImageTimeoutIsConfigurable(t *testing.T) {
@@ -298,7 +312,8 @@ func TestLoad_ImageTimeoutIsConfigurable(t *testing.T) {
 func TestLoad_ImageAliasRefusals(t *testing.T) {
 	t.Parallel()
 	for _, tt := range []struct{ name, spec, alias, want string }{
-		{"two legs", "smolayer/codex/gpt-image-2,smolayer/codex/gpt-image-3", "", "exactly one leg"},
+		{"duplicate leg", "smolayer/codex/gpt-image-2,smolayer/codex/gpt-image-2", "", "duplicate leg"},
+		{"non-smolayer second leg", "smolayer/codex/gpt-image-2,openai/gpt-image-1", "", "smolayer"},
 		{"non-smolayer leg", "openai/gpt-image-1", "", "smolayer"},
 		{"bare model", "gpt-image-2", "", "smolayer"},
 		{"effort suffix", "smolayer/codex/gpt-image-2!low", "", "effort"},
@@ -325,15 +340,21 @@ func TestUnknownStopOnEmptyAlias(t *testing.T) {
 	require.ErrorContains(t, err, "stop_on_empty: unknown alias")
 }
 
-// alert.paid names providers; a leg spec there would never match one.
+// alert.paid names providers (or smolayer/<channel>); other leg specs never match one.
 func TestAlertPaidNamesProviders(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: [gemini-server, gemini-rclv]\n"), 0600))
+	require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: [gemini-server, gemini-rclv, smolayer/gemini]\n"), 0600))
 	cfg, err := Load(path)
 	require.NoError(t, err)
-	require.Equal(t, []string{"gemini-server", "gemini-rclv"}, cfg.Alert.Paid)
+	require.Equal(t, []string{"gemini-server", "gemini-rclv", "smolayer/gemini"}, cfg.Alert.Paid)
 
-	require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: [gemini-server/gemini-4-hydrogen]\n"), 0600))
-	_, err = Load(path)
-	require.ErrorContains(t, err, "alert.paid")
+	for _, bad := range []string{
+		"gemini-server/gemini-4-hydrogen",
+		"smolayer/",
+		"smolayer/gemini/gemini-nano-banana-2.1",
+	} {
+		require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: ["+bad+"]\n"), 0600))
+		_, err = Load(path)
+		require.ErrorContains(t, err, "alert.paid", bad)
+	}
 }

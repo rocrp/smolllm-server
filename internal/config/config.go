@@ -35,9 +35,10 @@ type Config struct {
 	Server      ServerConfig      `yaml:"server"`
 	Aliases     map[string]string `yaml:"aliases"`
 	StopOnEmpty []string          `yaml:"stop_on_empty"`
-	// ImageAliases maps an alias to exactly one smolayer image model, served by
-	// POST /v1/images/generations and /v1/images/edits. Chat aliases and image aliases are separate
-	// namespaces: each route refuses the other's names.
+	// ImageAliases maps an alias to one or more smolayer image models (ordered
+	// fallback chain), served by POST /v1/images/generations and
+	// /v1/images/edits. Chat aliases and image aliases are separate namespaces:
+	// each route refuses the other's names.
 	ImageAliases map[string]string `yaml:"image_aliases"`
 	Alert        AlertConfig       `yaml:"alert"`
 }
@@ -45,8 +46,9 @@ type Config struct {
 // AlertConfig says where a Notice goes when an alias keeps failing
 // (internal/alert). Voii is the `voii` binary; empty turns Notices off, and
 // every one that would have fired is logged instead. Paid names the providers
-// whose legs bill: when set, a leg falling back counts only if a paid leg
-// answered; empty, every fallback counts.
+// (or smolayer/<channel>, such as smolayer/gemini) whose legs bill: when set,
+// a leg falling back counts only if a paid leg answered; empty, every fallback
+// counts.
 type AlertConfig struct {
 	Voii string   `yaml:"voii"`
 	Paid []string `yaml:"paid"`
@@ -137,8 +139,8 @@ func (c *Config) Validate() error {
 		return err
 	}
 	for _, provider := range c.Alert.Paid {
-		if strings.TrimSpace(provider) == "" || strings.ContainsAny(provider, " \t/,") {
-			return fmt.Errorf("alert.paid: %q must be a provider name such as gemini-server, without slash or space", provider)
+		if !validPaidEntry(provider) {
+			return fmt.Errorf("alert.paid: %q must be a provider name such as gemini-server, or %s/<channel>", provider, ImageProvider)
 		}
 	}
 	for _, name := range c.StopOnEmpty {
@@ -160,6 +162,17 @@ func (c *Config) Validate() error {
 	return nil
 }
 
+func validPaidEntry(entry string) bool {
+	if strings.TrimSpace(entry) == "" || strings.ContainsAny(entry, " \t,") {
+		return false
+	}
+	if !strings.Contains(entry, "/") {
+		return true
+	}
+	channel, ok := strings.CutPrefix(entry, ImageProvider+"/")
+	return ok && channel != "" && !strings.Contains(channel, "/")
+}
+
 func (c *Config) validateImageAliases() error {
 	for name, spec := range c.ImageAliases {
 		if strings.TrimSpace(name) == "" || strings.ContainsAny(name, " \t/,") {
@@ -172,15 +185,21 @@ func (c *Config) validateImageAliases() error {
 		if err != nil {
 			return fmt.Errorf("image_aliases.%s: %w", name, err)
 		}
-		if len(chain.Legs) != 1 {
-			return fmt.Errorf("image_aliases.%s: %q must name exactly one leg (an image request is never retried or failed over)", name, spec)
+		if len(chain.Legs) == 0 {
+			return fmt.Errorf("image_aliases.%s: %q must name at least one leg", name, spec)
 		}
-		leg := chain.Legs[0]
-		if leg.Effort != "" {
-			return fmt.Errorf("image_aliases.%s: an image model takes no %q effort", name, modelspec.EffortSeparator+leg.Effort)
-		}
-		if id, ok := strings.CutPrefix(leg.Spec, ImageProvider+"/"); !ok || id == "" {
-			return fmt.Errorf("image_aliases.%s: %q must be %s/<model>; only %s serves images", name, spec, ImageProvider, ImageProvider)
+		seen := make(map[string]bool, len(chain.Legs))
+		for _, leg := range chain.Legs {
+			if leg.Effort != "" {
+				return fmt.Errorf("image_aliases.%s: an image model takes no %q effort", name, modelspec.EffortSeparator+leg.Effort)
+			}
+			if id, ok := strings.CutPrefix(leg.Spec, ImageProvider+"/"); !ok || id == "" {
+				return fmt.Errorf("image_aliases.%s: %q must be %s/<model>; only %s serves images", name, spec, ImageProvider, ImageProvider)
+			}
+			if seen[leg.Spec] {
+				return fmt.Errorf("image_aliases.%s: duplicate leg %q (an image leg is never retried)", name, leg.Spec)
+			}
+			seen[leg.Spec] = true
 		}
 	}
 	return nil
@@ -272,11 +291,22 @@ func (c *Config) ResolveModel(name string) string {
 	return name
 }
 
-// ImageModel returns the leg of an image alias. ok is false for any other
-// name, chat aliases included.
-func (c *Config) ImageModel(name string) (model string, ok bool) {
-	model, ok = c.ImageAliases[name]
-	return model, ok
+// ImageModels returns the ordered legs of an image alias. ok is false for any
+// other name, chat aliases included.
+func (c *Config) ImageModels(name string) (models []string, ok bool) {
+	spec, ok := c.ImageAliases[name]
+	if !ok {
+		return nil, false
+	}
+	chain, err := modelspec.Parse(spec)
+	if err != nil || len(chain.Legs) == 0 {
+		return nil, false
+	}
+	models = make([]string, len(chain.Legs))
+	for i, leg := range chain.Legs {
+		models[i] = leg.Spec
+	}
+	return models, true
 }
 
 // ResolvePath picks the config file path: explicit > env > default.

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
@@ -104,11 +105,11 @@ func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
 }
 
 // fellBack counts each leg that failed before leg `to` answered the call. With
-// alert.paid set only a call that landed on a paid provider counts; empty, every
-// fallback does.
+// alert.paid set only a call that landed on a paid provider (or
+// smolayer/<channel>) counts; empty, every fallback does.
 func (h *handlers) fellBack(failed []alert.Fallback, to, provider string, at time.Time) {
 	paidList := h.cfg().Alert.Paid
-	paid := slices.Contains(paidList, provider)
+	paid := isPaidLeg(paidList, provider, to)
 	if len(paidList) > 0 && !paid {
 		return
 	}
@@ -119,6 +120,19 @@ func (h *handlers) fellBack(failed []alert.Fallback, to, provider string, at tim
 		f.At, f.To, f.Paid = at, to, paid
 		h.alerts.FellBack(f)
 	}
+}
+
+func isPaidLeg(paidList []string, provider, leg string) bool {
+	if slices.Contains(paidList, provider) {
+		return true
+	}
+	if provider == config.ImageProvider {
+		model := strings.TrimPrefix(leg, config.ImageProvider+"/")
+		if channel, _, ok := strings.Cut(model, "/"); ok {
+			return slices.Contains(paidList, config.ImageProvider+"/"+channel)
+		}
+	}
+	return false
 }
 
 // upstreamError writes an OpenAI-style 502 for a call that still reports failure
