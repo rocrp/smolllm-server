@@ -35,7 +35,7 @@ func (h *handlers) chat(w http.ResponseWriter, r *http.Request) {
 	}
 	opts = append(opts,
 		smolllm.WithStopOnEmpty(slices.Contains(cfg.StopOnEmpty, req.Model)),
-		smolllm.WithHook(h.callHook(note.key, req.Model)),
+		smolllm.WithHook(h.callHook(note, req.Model)),
 	)
 
 	if req.Stream {

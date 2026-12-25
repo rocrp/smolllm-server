@@ -12,7 +12,7 @@ internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` and `!<duration>` suffixes, shared by config and adapter
 internal/alert/     one phone Notice per alias, provider or fallback Episode, sent through voii
-internal/ledger/    SQLite daily usage buckets
+internal/ledger/    SQLite daily usage buckets and one row per leg attempt
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
 internal/apierr/    OpenAI-style error envelope
 launch/             LaunchAgent plist + install/reload/uninstall script
@@ -37,6 +37,7 @@ server:
   env_file: ~/Library/Application Support/smolllm-server/env    # provider keys: ${PROVIDER}_API_KEY etc.
   log_level: info
   image_timeout: 330s         # bounds one image request; default 330s (smolayer's own deadline is 300s)
+  attempt_retention_days: 90  # how long attempt rows are kept (see Usage); default 90
 
 aliases:
   fast: cerebras/qwen-3-235b-a22b-instruct-2507,groq/qwen/qwen3-32b!none,gemini/gemini-flash-latest
@@ -158,7 +159,7 @@ just logs         # tail ~/Library/Logs/personal.smolllm-server.log
 Just edit the YAML — the server picks it up automatically (~200 ms debounce
 via fsnotify). Hot-reloadable: `aliases`, `stop_on_empty`, `server.access_key`, `server.access_keys`
 (a removed key is refused on the next request),
-`server.log_level`, and the `server.env_file` contents (the file is watched
+`server.log_level`, `server.attempt_retention_days` (applies at the next hourly expiry), and the `server.env_file` contents (the file is watched
 too and re-sourced with overwrite, so a rotated provider key takes effect
 within a second). Invalid YAML is rejected and the
 previous snapshot is retained.
@@ -213,9 +214,61 @@ Choose Today, 7d (default), 30d or All. Days include today and use UTC.
   Other providers keep their model IDs intact, including slashes.
 
 SQLite `stats.db` lives beside the config file. The directory must be writable.
-Each row groups by day × key name × alias or raw request model × original
-provider/model. History survives restarts without expiry. The JSON endpoint
+Each row of table `bucket` groups by day × key name × alias or raw request model ×
+original provider/model. History survives restarts without expiry. The JSON endpoint
 keeps the original bucket names and time window.
+
+#### Attempt rows
+
+Table `attempt` holds one row per try of one leg, retries, fallbacks and failed
+streams included, for `server.attempt_retention_days` (90). No prompt, reply,
+key or error text is stored; the error text is in the log.
+
+| column | |
+|---|---|
+| `at` | when the attempt ended, UTC, `2026-12-25T12:00:00.000Z` |
+| `request_id` | the caller's `X-Request-ID` (first 200 bytes), else made up per request, so one call's attempts share it (and so do calls whose caller reuses an id) |
+| `key`, `alias`, `leg` | access key name, requested alias or model, `provider/model` |
+| `outcome` | `ok`, `http` (see `status`), `budget` (leg budget spent), `dial`, `timeout`, `canceled` (client hung up), `empty`, `setup` (never sent: no provider key, bad effort), `error` (cut or broken stream, unusable answer) |
+| `status` | HTTP status of a leg that failed with one, and of every image reply; else NULL |
+| `first_output_ms` | from sending this attempt to its first output, reasoning included; NULL when none arrived, and for embeddings and images |
+| `duration_ms` | the whole attempt |
+| `input_tokens`, `cache_read_tokens`, `output_tokens`, `reasoning_tokens`, `estimated` | as in the buckets; images carry none |
+
+Rows are written after the fact by one background writer, so they never delay a
+request; one that cannot be written is logged (`record attempt failed`) and lost.
+
+First output p50/p90 and failures per leg over 14 days
+(`sqlite3 ~/.config/smolllm-server/stats.db`):
+
+```sql
+WITH a AS (
+  SELECT leg, outcome, CASE WHEN outcome = 'ok' THEN first_output_ms END AS ms
+  FROM attempt
+  WHERE at >= strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-14 days')
+), r AS (
+  SELECT *, cume_dist() OVER (PARTITION BY leg, ms IS NULL ORDER BY ms) AS q FROM a
+)
+SELECT leg,
+  count(*) AS attempts,
+  sum(outcome NOT IN ('ok', 'canceled')) AS failed,
+  sum(outcome = 'budget') AS over_budget,
+  min(ms) FILTER (WHERE q >= 0.5) AS p50_ms,
+  min(ms) FILTER (WHERE q >= 0.9) AS p90_ms
+FROM r
+GROUP BY leg
+ORDER BY attempts DESC;
+```
+
+The percentiles cover answers only, so a leg's budget cuts off its own slow
+tail: read them beside `over_budget`. A [leg budget](#per-leg-time-budget)
+bounds the wait for the response to start, which can come before the first
+output. What failed, and how:
+
+```sql
+SELECT leg, outcome, status, count(*) AS n FROM attempt
+WHERE outcome <> 'ok' GROUP BY leg, outcome, status ORDER BY n DESC;
+```
 
 ### Examples
 

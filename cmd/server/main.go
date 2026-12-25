@@ -66,7 +66,8 @@ func run() error {
 		"env_file", cfg.Server.EnvFile,
 	)
 
-	usage, err := ledger.Open(filepath.Join(filepath.Dir(cfgPath), "stats.db"))
+	usage, err := ledger.Open(filepath.Join(filepath.Dir(cfgPath), "stats.db"),
+		func() time.Duration { return store.Get().AttemptRetention() }, logger)
 	if err != nil {
 		return err
 	}

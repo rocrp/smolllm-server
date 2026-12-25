@@ -118,3 +118,35 @@ func IsDialFailure(err *smolllm.LegError) bool {
 	var op *net.OpError
 	return errors.As(err, &op) && op.Op == "dial"
 }
+
+// The outcome classes of one leg attempt, as the Ledger's attempt rows carry them.
+const (
+	OutcomeOK       = "ok"
+	OutcomeHTTP     = "http"     // an error status; the row carries it
+	OutcomeBudget   = "budget"   // the leg budget ran out before a response
+	OutcomeDial     = "dial"     // no connection to the provider
+	OutcomeTimeout  = "timeout"  // the call's own deadline, or a network timeout
+	OutcomeCanceled = "canceled" // the client hung up
+	OutcomeEmpty    = "empty"    // a finished turn with nothing in it
+	OutcomeSetup    = "setup"    // the leg could not be prepared: no key, a bad effort
+	OutcomeError    = "error"    // anything else: cut or broken stream, unusable answer
+)
+
+// OutcomeOf classes a failure that came with no HTTP error status.
+func OutcomeOf(err error) string {
+	var op *net.OpError
+	switch {
+	case errors.Is(err, smolllm.ErrLegBudgetExceeded):
+		return OutcomeBudget
+	case errors.Is(err, context.Canceled):
+		return OutcomeCanceled
+	case errors.As(err, &op) && op.Op == "dial":
+		return OutcomeDial
+	case errors.Is(err, context.DeadlineExceeded):
+		return OutcomeTimeout
+	case errors.Is(err, smolllm.ErrEmptyResponse):
+		return OutcomeEmpty
+	default:
+		return OutcomeError
+	}
+}

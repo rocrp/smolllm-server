@@ -17,6 +17,7 @@ import (
 	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/apierr"
 	"github.com/rocry/smolllm-server/internal/config"
+	"github.com/rocry/smolllm-server/internal/ledger"
 	"github.com/rocry/smolllm-server/internal/llm"
 )
 
@@ -106,8 +107,10 @@ func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageO
 	for i, spec := range specs {
 		note.model = spec
 		model := strings.TrimPrefix(spec, config.ImageProvider+"/")
+		start := time.Now()
 		reply, status, contentType, err := h.callImageLeg(ctx, endpoint, authHeader, requestID, fields, model)
 		h.countImage(note, model, err != nil || status < 200 || status > 299)
+		h.logImage(note, spec, start, status, err)
 		if err != nil {
 			if r.Context().Err() == nil {
 				var op *net.OpError
@@ -237,6 +240,23 @@ func (h *handlers) countImage(note *requestNote, model string, failed bool) {
 	if err := h.ledger.Count(time.Now(), note.key, note.alias, config.ImageProvider, model, failed); err != nil {
 		h.logger.Error("record usage failed", "key", note.key, "alias", note.alias, "error", err)
 	}
+}
+
+// logImage keeps one image leg attempt as a Ledger row. It has no first output
+// and no tokens: the reply arrives whole and is billed per image.
+func (h *handlers) logImage(note *requestNote, spec string, start time.Time, status int, err error) {
+	outcome := llm.OutcomeOK
+	switch {
+	case err != nil:
+		outcome = llm.OutcomeOf(err)
+	case status < 200 || status > 299:
+		outcome = llm.OutcomeHTTP
+	}
+	now := time.Now()
+	h.ledger.Log(ledger.Attempt{
+		At: now, RequestID: note.id, Key: note.key, Alias: note.alias, Leg: spec,
+		Outcome: outcome, Status: status, Duration: now.Sub(start),
+	})
 }
 
 var errImageReplyTooLarge = fmt.Errorf("smolayer reply exceeds %d MiB", maxImageReplyBytes>>20)

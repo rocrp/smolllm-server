@@ -1,7 +1,8 @@
 # Keep usage history in smolllm-server
 
 Date: 2026-12-12
-Status: Accepted
+Status: Accepted; "no individual request traces" amended by
+[20261225](20261225-attempt-rows.md)
 
 ## Decision
 

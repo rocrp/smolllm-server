@@ -120,7 +120,7 @@ func TestEnvFileRotation_HotReloadsProviderKey(t *testing.T) {
 
 func testLedger(t *testing.T) *ledger.Ledger {
 	t.Helper()
-	l, err := ledger.Open(":memory:")
+	l, err := ledger.Open(":memory:", nil, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, l.Close()) })
 	return l

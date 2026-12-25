@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
 	"log/slog"
 	"net/http"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/rocry/smolllm-server/internal/apierr"
@@ -32,6 +34,9 @@ func (r *statusRecorder) Flush() {
 // line: which access key authenticated it (by name), which alias was asked for,
 // which model served it, and how a stream that already sent 200 actually ended.
 type requestNote struct {
+	// id groups the attempt rows of one request: the caller's X-Request-ID, or
+	// one made up here when it sent none.
+	id    string
 	key   string
 	alias string
 	model string
@@ -47,7 +52,17 @@ func noteFor(r *http.Request) *requestNote {
 	if note, ok := r.Context().Value(requestNoteKey{}).(*requestNote); ok {
 		return note
 	}
-	return &requestNote{key: "", alias: "", model: "", status: 0}
+	return &requestNote{id: "", key: "", alias: "", model: "", status: 0}
+}
+
+// maxRequestIDBytes bounds the caller's id as stored: it is theirs to choose.
+const maxRequestIDBytes = 200
+
+func rowRequestID(header string) string {
+	if header == "" {
+		return rand.Text()
+	}
+	return strings.ToValidUTF8(header[:min(len(header), maxRequestIDBytes)], "")
 }
 
 func logMW(logger *slog.Logger) func(http.Handler) http.Handler {
@@ -55,7 +70,7 @@ func logMW(logger *slog.Logger) func(http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
 			rec := &statusRecorder{ResponseWriter: w, status: 200}
-			note := &requestNote{key: "", alias: "", model: "", status: 0}
+			note := &requestNote{id: rowRequestID(r.Header.Get("X-Request-ID")), key: "", alias: "", model: "", status: 0}
 			next.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), requestNoteKey{}, note)))
 			status := rec.status
 			if note.status != 0 {

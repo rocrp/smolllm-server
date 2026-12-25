@@ -17,6 +17,8 @@ server:
   # Bounds one POST /v1/images/generations, upstream wait included. Default 330s:
   # it must outlast smolayer's own 300s image deadline.
   image_timeout: 330s
+  # How long stats.db keeps one row per leg attempt (README, Usage). Default 90.
+  attempt_retention_days: 90
 
 # Aliases map a logical name to a comma-separated provider/model fallback chain.
 # smolllm-go tries each entry in order and falls back on errors.

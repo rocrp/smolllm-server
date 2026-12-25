@@ -61,14 +61,16 @@ func (h *handlers) observeFailure(note *requestNote, failure llm.Failure) {
 	})
 }
 
-// callHook observes each leg of one call as it ends: the Ledger records it, and
-// the call's first Dial failure on each provider counts toward that provider's
-// Episode, whether or not the chain recovers. When a leg answers, every other
-// leg that failed earlier in the call counts one fallback toward its own
-// Episode (Dial failures excepted: their provider already counts them), and
-// the answering leg may close its own. Legs of one call run one after another,
-// so the per-call state needs no lock.
-func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
+// callHook observes each leg of one call as it ends: the Ledger counts it and
+// keeps it as a row, and the call's first Dial failure on each provider counts
+// toward that provider's Episode, whether or not the chain recovers. When a leg
+// answers, every other leg that failed earlier in the call counts one fallback
+// toward its own Episode (Dial failures excepted: their provider already counts
+// them), and the answering leg may close its own. Legs of one call run one after
+// another, so the per-call state needs no lock.
+func (h *handlers) callHook(note *requestNote, alias string) func(smolllm.Attempt) {
+	// Copied now: the hook runs on the chain's goroutine.
+	id, key := note.id, note.key
 	dialed := map[string]bool{}
 	var failed []alert.Fallback
 	return func(attempt smolllm.Attempt) {
@@ -76,6 +78,7 @@ func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
 		if err := h.ledger.Record(now, key, alias, attempt); err != nil {
 			h.logger.Error("record usage failed", "key", key, "alias", alias, "error", err)
 		}
+		h.ledger.Log(attemptRow(now, id, key, alias, attempt))
 		leg := attempt.Model // provider/model, as the `leg failed` log line names it
 		if !attempt.Failed() {
 			h.alerts.Answered(leg, now)
@@ -102,6 +105,31 @@ func (h *handlers) callHook(key, alias string) func(smolllm.Attempt) {
 			At: now, Key: key, Alias: alias, Provider: attempt.Provider, Message: attempt.Err.Error(),
 		})
 	}
+}
+
+// attemptRow is the Ledger row of one finished chat or embedding attempt.
+func attemptRow(at time.Time, id, key, alias string, a smolllm.Attempt) ledger.Attempt {
+	row := ledger.Attempt{
+		At: at, RequestID: id, Key: key, Alias: alias, Leg: a.Model,
+		Outcome: llm.OutcomeOK, Status: 0, FirstOutput: a.TTFT, Duration: a.Duration,
+		InputTokens: a.Usage.Input, CacheReadTokens: a.Usage.CacheRead,
+		OutputTokens: a.Usage.Output, ReasoningTokens: a.Usage.Reasoning,
+		Estimated: a.Usage.Estimated,
+	}
+	if !a.Failed() {
+		return row
+	}
+	row.Status = a.Err.StatusCode
+	switch {
+	case a.Provider == "":
+		// Never sent: only the error knows which leg it was.
+		row.Leg, row.Outcome = a.Err.Model, llm.OutcomeSetup
+	case row.Status > 0:
+		row.Outcome = llm.OutcomeHTTP
+	default:
+		row.Outcome = llm.OutcomeOf(a.Err)
+	}
+	return row
 }
 
 // fellBack counts each leg that failed before leg `to` answered the call. With

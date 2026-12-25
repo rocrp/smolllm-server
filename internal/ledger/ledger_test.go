@@ -1,7 +1,10 @@
 package ledger
 
 import (
+	"database/sql"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -12,7 +15,7 @@ import (
 func TestLedgerSurvivesRestartAndAccumulatesRetries(t *testing.T) {
 	t.Parallel()
 	path := filepath.Join(t.TempDir(), "stats.db")
-	l, err := Open(path)
+	l, err := Open(path, nil, nil)
 	require.NoError(t, err)
 	at := time.Date(2026, 10, 2, 7, 0, 0, 0, time.FixedZone("SGT", 8*3600))
 	failed := smolllm.Attempt{
@@ -22,7 +25,7 @@ func TestLedgerSurvivesRestartAndAccumulatesRetries(t *testing.T) {
 	require.NoError(t, l.Record(at, "default", "fast", failed))
 	require.NoError(t, l.Close())
 
-	l, err = Open(path)
+	l, err = Open(path, nil, nil)
 	require.NoError(t, err)
 	defer l.Close()
 	retry := smolllm.Attempt{
@@ -47,7 +50,7 @@ func TestLedgerSurvivesRestartAndAccumulatesRetries(t *testing.T) {
 
 func TestLedgerSeparatesKeyAliasAndServedModel(t *testing.T) {
 	t.Parallel()
-	l, err := Open(":memory:")
+	l, err := Open(":memory:", nil, nil)
 	require.NoError(t, err)
 	defer l.Close()
 	for _, event := range []struct {
@@ -66,4 +69,63 @@ func TestLedgerSeparatesKeyAliasAndServedModel(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, buckets, 5)
 	require.Equal(t, "rctlsr", buckets[4].Key, "sorted by day, then key")
+}
+
+// A stats.db from before attempt rows opens with its totals intact, and rows
+// older than the retention are gone at the next start.
+func TestOldDatabaseKeepsItsDataAndAttemptRowsExpire(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "stats.db")
+	old, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	_, err = old.Exec(`
+		CREATE TABLE bucket (
+			day TEXT NOT NULL, key TEXT NOT NULL, alias TEXT NOT NULL,
+			provider TEXT NOT NULL, model TEXT NOT NULL,
+			requests INTEGER NOT NULL, failures INTEGER NOT NULL,
+			input_tokens INTEGER NOT NULL, cache_read_tokens INTEGER NOT NULL,
+			output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL,
+			estimated_requests INTEGER NOT NULL,
+			PRIMARY KEY (day, key, alias, provider, model)
+		) WITHOUT ROWID;
+		INSERT INTO bucket VALUES ('2026-10-01', 'default', 'fast', 'mock', 'alpha', 3, 1, 5, 0, 7, 0, 0)`)
+	require.NoError(t, err)
+	require.NoError(t, old.Close())
+
+	week := func() time.Duration { return 7 * 24 * time.Hour }
+	l, err := Open(path, week, nil)
+	require.NoError(t, err)
+	l.Log(Attempt{At: time.Now().Add(-8 * 24 * time.Hour), RequestID: "old"})
+	l.Log(Attempt{At: time.Now().Add(-6 * 24 * time.Hour), RequestID: "kept"})
+	require.NoError(t, l.Close())
+	l, err = Open(path, week, nil)
+	require.NoError(t, err)
+	buckets, err := l.Snapshot("", "2026-10-01")
+	require.NoError(t, err)
+	require.Len(t, buckets, 1)
+	require.Equal(t, 3, buckets[0].Requests)
+	require.NoError(t, l.Close())
+
+	db, err := sql.Open("sqlite", path)
+	require.NoError(t, err)
+	defer db.Close()
+	var ids string
+	require.NoError(t, db.QueryRow(`SELECT group_concat(request_id) FROM attempt`).Scan(&ids))
+	require.Equal(t, "kept", ids)
+}
+
+// A row that cannot be written is logged; Log itself never fails or blocks.
+func TestFailedAttemptWriteIsLogged(t *testing.T) {
+	t.Parallel()
+	var logs strings.Builder
+	l, err := Open(filepath.Join(t.TempDir(), "stats.db"), nil, slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NoError(t, err)
+	_, err = l.db.Exec(`DROP TABLE attempt`)
+	require.NoError(t, err)
+	l.Log(Attempt{At: time.Now(), Leg: "mock/alpha"})
+	require.NoError(t, l.Close())
+	l.Log(Attempt{At: time.Now(), Leg: "mock/late"})
+	require.Contains(t, logs.String(), `msg="record attempt failed"`)
+	require.Contains(t, logs.String(), "no such table")
+	require.Contains(t, logs.String(), "ledger is closed")
 }

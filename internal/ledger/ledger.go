@@ -1,10 +1,13 @@
-// Package ledger aggregates per-attempt LLM usage into persistent UTC day buckets.
+// Package ledger aggregates per-attempt LLM usage into persistent UTC day
+// buckets, and keeps each attempt as its own row for a limited time.
 package ledger
 
 import (
 	"database/sql"
 	"fmt"
+	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
@@ -30,10 +33,20 @@ type Bucket struct {
 }
 
 type Ledger struct {
-	db *sql.DB
+	db     *sql.DB
+	logger *slog.Logger
+	// retention is read at each expiry, so a config reload changes it.
+	retention func() time.Duration
+
+	mu     sync.Mutex // guards queue against a Log racing Close
+	closed bool
+	queue  chan Attempt
+	done   chan struct{}
 }
 
-func Open(path string) (*Ledger, error) {
+// Open opens or creates the database at path. retention says how long attempt
+// rows are kept; nil means DefaultRetention, and a nil logger slog's default.
+func Open(path string, retention func() time.Duration, logger *slog.Logger) (*Ledger, error) {
 	// The directory containing config.yaml may be shared with other users.
 	if path != ":memory:" {
 		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
@@ -62,15 +75,36 @@ func Open(path string) (*Ledger, error) {
 			output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL,
 			estimated_requests INTEGER NOT NULL,
 			PRIMARY KEY (day, key, alias, provider, model)
-		) WITHOUT ROWID`)
+		) WITHOUT ROWID;` + attemptSchema)
 	if err != nil {
 		db.Close()
 		return nil, fmt.Errorf("initialize usage ledger %q: %w", path, err)
 	}
-	return &Ledger{db: db}, nil
+	if retention == nil {
+		retention = func() time.Duration { return DefaultRetention }
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	l := &Ledger{
+		db: db, logger: logger, retention: retention,
+		queue: make(chan Attempt, attemptQueue), done: make(chan struct{}),
+	}
+	go l.writeAttempts()
+	return l, nil
 }
 
-func (l *Ledger) Close() error { return l.db.Close() }
+// Close writes the queued attempt rows, then closes the database.
+func (l *Ledger) Close() error {
+	l.mu.Lock()
+	if !l.closed {
+		l.closed = true
+		close(l.queue)
+	}
+	l.mu.Unlock()
+	<-l.done
+	return l.db.Close()
+}
 
 // Record runs at attempt completion, including retries and failed legs.
 func (l *Ledger) Record(at time.Time, key, alias string, a smolllm.Attempt) error {

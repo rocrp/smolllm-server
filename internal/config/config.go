@@ -27,6 +27,10 @@ const (
 	// DefaultImageTimeout outlasts smolayer's own 300 s image deadline, so the
 	// server never cuts a generation smolayer would still finish.
 	DefaultImageTimeout = 330 * time.Second
+	// DefaultAttemptRetentionDays is how long the Ledger keeps an attempt row;
+	// maxAttemptRetentionDays keeps the value inside a time.Duration.
+	DefaultAttemptRetentionDays = 90
+	maxAttemptRetentionDays     = 3650
 	// ImageProvider is the only provider an image alias may name.
 	ImageProvider = "smolayer"
 )
@@ -67,6 +71,8 @@ type ServerConfig struct {
 	LogLevel   string            `yaml:"log_level"`
 	// ImageTimeout bounds one image request, upstream wait included. Default 330s.
 	ImageTimeout time.Duration `yaml:"image_timeout"`
+	// AttemptRetentionDays is how long the Ledger keeps attempt rows. Default 90.
+	AttemptRetentionDays int `yaml:"attempt_retention_days"`
 }
 
 // Load reads YAML from path, applies env overrides and defaults, and validates.
@@ -109,6 +115,9 @@ func (c *Config) applyDefaults() {
 	if c.Server.ImageTimeout == 0 {
 		c.Server.ImageTimeout = DefaultImageTimeout
 	}
+	if c.Server.AttemptRetentionDays == 0 {
+		c.Server.AttemptRetentionDays = DefaultAttemptRetentionDays
+	}
 	if c.Aliases == nil {
 		c.Aliases = map[string]string{}
 	}
@@ -134,6 +143,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Server.ImageTimeout < 0 {
 		return fmt.Errorf("invalid server.image_timeout %s (want a positive duration)", c.Server.ImageTimeout)
+	}
+	if days := c.Server.AttemptRetentionDays; days < 0 || days > maxAttemptRetentionDays {
+		return fmt.Errorf("invalid server.attempt_retention_days %d (want 1 to %d)", days, maxAttemptRetentionDays)
 	}
 	if err := c.validateImageAliases(); err != nil {
 		return err
@@ -229,6 +241,15 @@ func (c *Config) validateKeys() error {
 		owner[key] = name
 	}
 	return nil
+}
+
+// AttemptRetention is server.attempt_retention_days as a duration.
+func (c *Config) AttemptRetention() time.Duration {
+	days := c.Server.AttemptRetentionDays
+	if days == 0 {
+		days = DefaultAttemptRetentionDays
+	}
+	return time.Duration(days) * 24 * time.Hour
 }
 
 // Keys returns every accepted key by its name: server.access_keys plus
