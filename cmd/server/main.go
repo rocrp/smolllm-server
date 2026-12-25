@@ -33,6 +33,13 @@ func run() error {
 		flagBind   = flag.String("bind", "", "override server bind address (e.g. 127.0.0.1:11435)")
 	)
 	flag.Parse()
+	switch command := flag.Arg(0); command {
+	case "":
+	case "check":
+		return runCheck(*flagConfig, flag.Args()[1:], os.Stdout)
+	default:
+		return fmt.Errorf("unknown command %q (the only one is check; without a command it serves)", command)
+	}
 
 	cfgPath, err := config.ResolvePath(*flagConfig)
 	if err != nil {

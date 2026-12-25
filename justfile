@@ -14,6 +14,10 @@ test:
 vet:
     go vet ./...
 
+# Check every alias leg of the live config against its provider's model list.
+check:
+    go run ./cmd/server check
+
 # Update Go module dependencies.
 tidy:
     go mod tidy

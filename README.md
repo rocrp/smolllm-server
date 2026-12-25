@@ -6,11 +6,12 @@ across 41 providers via short alias names, runs locally on macOS under launchd.
 ## Layout
 
 ```
-cmd/server/         entrypoint
+cmd/server/         entrypoint: serves, or `check`
 internal/config/    YAML loader, env-file loader, alias resolution
 internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` and `!<duration>` suffixes, shared by config and adapter
+internal/check/     every alias leg against its provider's model list
 internal/alert/     one phone Notice per alias, provider or fallback Episode, sent through voii
 internal/ledger/    SQLite daily usage buckets and one row per leg attempt
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
@@ -136,7 +137,12 @@ fast: groq/openai/gpt-oss-120b!low!20s,deepseek/deepseek-v4-flash
 - One spec repeated in a chain must carry the same budget.
 - Chat only. Embeddings have no leg budget, and an image alias refuses one.
 
-A shorter budget gives up on an upstream that may still be working on the
+smolayer ends a leg whose upstream stays silent at 43s (its
+`first_byte_timeout_s`), so that its 504 with the reason arrives inside the 45s.
+A leg with a shorter budget hangs up first: smolayer logs a 499, and the leg
+fails as `budget`.
+
+A shorter budget also gives up on an upstream that may still be working on the
 request, and the next leg is called: keep 45s on a leg whose successor bills.
 
 ## Install / run
@@ -173,6 +179,41 @@ The agent runs at `0.0.0.0:11435` (all interfaces, LAN-accessible) and reads
 Edit only the ifiles file. Never point `env_file` into `~/Documents`
 (where `~/.env.smolllm` links): a launchd process opening a TCC folder hangs in
 `open()` on an unanswered prompt, alive and unbound. A missing env file fails startup.
+
+### Checking the aliases
+
+```bash
+smolllm-server check            # same config and env file as serving; --config, --json
+```
+
+It asks each provider for its model list (`GET /models`), never for an answer,
+and holds every leg of `aliases` and `image_aliases` against it. Run it after an
+edit: it exits 1 when a leg has a problem.
+
+```
+assistant
+  ok       smolayer/codex/gpt-6.2-sol@fast!high  tools yes  images yes
+  ok       smolayer/workbuddy/hy3                tools yes  images no
+           - warning: takes no images, but smolayer/codex/gpt-6.2-sol@fast!high does
+  problem  smolayer/codex/gpt-6.1-sol!medium     tools ?    images ?
+           - smolayer does not list codex/gpt-6.1-sol: gone, misspelled, or hidden by its upstream (it still takes a hidden one)
+  unknown  groq/openai/gpt-oss-120b!low          tools ?    images ?
+           - the model is listed, but groq does not say which Efforts it offers
+
+2 ok, 1 problem, 1 unknown, 1 warnings
+```
+
+- **ok**: the model is listed and offers the Effort and Service Tier the leg names.
+- **problem**: it is not listed, does not offer one of them, does not serve the
+  alias's route, or smolllm-go would refuse the leg (no key, an effort it does not
+  know).
+- **unknown**: something the leg names could not be checked. The provider is down,
+  refuses the request, lists nothing, or (every one but smolayer) does not say
+  which Efforts it offers. A smolayer Provider with no model in the list is
+  unknown too.
+- `tools` and `images` are what smolayer says of the model, `?` when nobody does.
+  A leg without them beside one that has them is a warning: neither a problem nor
+  an exit code.
 
 ## Endpoints
 
@@ -382,16 +423,10 @@ Two things worth knowing before pointing an agent at an alias:
   field work unchanged.
 - **Not every leg supports tools.** A leg that rejects them 400s and the chain
   advances; a leg that *ignores* them answers in prose, which no agent loop can
-  detect. Use the `agent` alias, whose legs are all verified tool-capable.
-
-Live probe, 2026-08-27 (`~/.env.smolllm` credentials, both modes):
-
-| leg | tools |
-|---|---|
-| `deepseek/deepseek-v4-flash`, `groq/openai/gpt-oss-120b`, `omlx/Qwen3.8-27B-*`, `jake/glm` | honoured |
-| `gemini/gemini-3.5-flash-lite`, `gemini/gemini-flash-latest` | honoured (streams `finish_reason: stop`) |
-| `groq/groq/compound`, `groq/groq/compound-mini`, `ollama/frob/hy-mt1.5` | 400, chain advances |
-| `smolayer/antigravity/*`, `smolayer/codex/*` | honoured (verified live 2026-09-03) |
+  detect. [`smolllm-server check`](#checking-the-aliases) shows what each
+  leg takes, and warns where one lacks what another leg of its alias has. Only
+  smolayer says so; a leg of any other provider shows `?` and needs a probe
+  before it goes into an agent's alias.
 
 ## Not yet supported
 
