@@ -193,6 +193,9 @@ func (c *Config) validateImageAliases() error {
 			if leg.Effort != "" {
 				return fmt.Errorf("image_aliases.%s: an image model takes no %q effort", name, modelspec.EffortSeparator+leg.Effort)
 			}
+			if leg.Budget != 0 {
+				return fmt.Errorf("image_aliases.%s: an image leg has no time budget; server.image_timeout bounds the request", name)
+			}
 			if id, ok := strings.CutPrefix(leg.Spec, ImageProvider+"/"); !ok || id == "" {
 				return fmt.Errorf("image_aliases.%s: %q must be %s/<model>; only %s serves images", name, spec, ImageProvider, ImageProvider)
 			}

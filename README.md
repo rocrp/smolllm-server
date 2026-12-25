@@ -10,7 +10,7 @@ cmd/server/         entrypoint
 internal/config/    YAML loader, env-file loader, alias resolution
 internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
-internal/modelspec/ fallback-chain grammar incl. the `!effort` suffix, shared by config and adapter
+internal/modelspec/ fallback-chain grammar incl. the `!effort` and `!<duration>` suffixes, shared by config and adapter
 internal/alert/     one phone Notice per alias, provider or fallback Episode, sent through voii
 internal/ledger/    SQLite daily usage buckets
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
@@ -59,8 +59,9 @@ key `default` beside `access_key` (that name is `access_key`'s).
 
 Aliases pass straight through to smolllm-go's `WithModel("a,b,c")`, which tries
 each in order and falls back on error. Each leg gets 45s to start responding,
-across its retries, before the chain moves on (`WithLegBudget`); a leg already
-streaming is never cut by it.
+across its retries, before the chain moves on (`WithLegBudget`), unless it names
+its own ([below](#per-leg-time-budget)); a leg already streaming is never cut by
+it.
 
 `prompt_cache_key` and `user` on a request are forwarded only to `smolayer` and
 `openai` legs; other providers may reject unknown fields. smolayer maps the key
@@ -115,6 +116,27 @@ Two constraints:
   `minimal`, `low`, `medium`, `high` and `xhigh` (Ollama takes a narrower set),
   and a leg whose provider rejects its effort fails so the chain advances.
   `gpt-oss` rejects `none`, for instance, so it takes `!low`.
+
+### Per-leg time budget
+
+A leg may carry `!<duration>` to wait a shorter or longer time than 45s:
+
+```yaml
+balance: smolayer/antigravity/gemini-4-neon!30s,smolayer/antigravity/gemini-3-flash,deepseek/deepseek-v4-flash
+fast: groq/openai/gpt-oss-120b!low!20s,deepseek/deepseek-v4-flash
+```
+
+- A suffix starting with a digit (or a sign) is a budget, any other one an
+  effort; a leg takes one of each, in either order. The value is a Go duration
+  from `1s` to `10m` (`30s`, `1m30s`); anything else is refused at load, and
+  nothing of the suffix reaches the provider.
+- It bounds the wait for the leg's response to start, across its retries. A
+  spent budget moves to the next leg.
+- One spec repeated in a chain must carry the same budget.
+- Chat only. Embeddings have no leg budget, and an image alias refuses one.
+
+A shorter budget gives up on an upstream that may still be working on the
+request, and the next leg is called: keep 45s on a leg whose successor bills.
 
 ## Install / run
 
@@ -238,7 +260,7 @@ curl -fsS http://127.0.0.1:11435/v1/embeddings \
 
 `POST /v1/images/generations` and `POST /v1/images/edits` ask for a picture by alias, as
 chat does. The alias must be under `image_aliases` and name exactly one
-`smolayer/<model>` leg (load refuses two legs, another provider, an `!effort` suffix,
+`smolayer/<model>` leg (load refuses two legs, another provider, an `!effort` or budget suffix,
 or a name also used under `aliases`); either route takes any image alias. The body is
 forwarded as JSON to `SMOLAYER_BASE_URL`/v1/images/<operation> under
 `SMOLAYER_API_KEY`, with `model` replaced by the leg's model id; every other field passes
@@ -332,7 +354,7 @@ classifies each failure, and that classification picks the status:
 | what happened | status |
 |---|---|
 | a leg rejected the request shape (400, 422) and aborted the chain | the upstream's own status, `invalid_request_error` |
-| every leg advanced and the chain ran out (401, 403, 404, 413, 429, a 400 naming a leg-local `param`/`code` such as `model` or `response_format`, connection, EOF) | 502 `api_error` |
+| every leg advanced and the chain ran out (401, 403, 404, 413, 429, a 400 naming a leg-local `param`/`code` such as `model`, `response_format` or `reasoning_effort`, connection, EOF) | 502 `api_error` |
 | the whole-call budget expired | 504 `api_error` |
 | the client hung up mid-call | 499 |
 | nothing was attempted (unusable request, empty chain) | 400 `invalid_request_error` |

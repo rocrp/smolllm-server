@@ -2,6 +2,7 @@ package modelspec
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
@@ -59,6 +60,22 @@ func TestParseKeepsModelNamePunctuation(t *testing.T) {
 	require.Equal(t, "high", chain.Legs[1].Effort)
 }
 
+// A suffix starting like a number is the leg's time budget, before or after the
+// effort.
+func TestParseLegBudgets(t *testing.T) {
+	t.Parallel()
+
+	chain, err := Parse("smolayer/antigravity/neon!high!30s,openai/x@fast!1m30s!low,mock/y ! 90S ,mock/z")
+	require.NoError(t, err)
+	require.Equal(t, []Leg{
+		{Spec: "smolayer/antigravity/neon", Effort: "high", Budget: 30 * time.Second},
+		{Spec: "openai/x@fast", Effort: "low", Budget: 90 * time.Second},
+		{Spec: "mock/y", Budget: 90 * time.Second},
+		{Spec: "mock/z"},
+	}, chain.Legs)
+	require.Equal(t, "smolayer/antigravity/neon,openai/x@fast,mock/y,mock/z", chain.Model())
+}
+
 // smolllm-go keys per-leg overrides by spec, so the same spec cannot run at two
 // efforts in one chain. Silently keeping the last would change what the other
 // leg does without saying so.
@@ -93,6 +110,14 @@ func TestParseRejectsMalformedChains(t *testing.T) {
 		"blank effort":   "gemini/flash!   ",
 		"no model":       "!high",
 		"two efforts":    "gemini/flash!low!high",
+		"two budgets":    "gemini/flash!30s!40s",
+		"no unit":        "gemini/flash!30",
+		"not a duration": "gemini/flash!30sec",
+		"negative":       "gemini/flash!-30s",
+		"zero":           "gemini/flash!0s",
+		"under a second": "gemini/flash!30ms",
+		"over the cap":   "gemini/flash!1h",
+		"budget differs": "gemini/flash!30s,groq/x,gemini/flash",
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

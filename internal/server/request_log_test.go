@@ -47,10 +47,13 @@ func (b *syncBuffer) requestLine(t *testing.T) string {
 	return ""
 }
 
-// newCacheRig serves alias `fast` = smolayer/alpha,mock/beta from one upstream.
+// newCacheRig serves alias `fast` = smolayer/alpha,mock/beta (or `fast`, when
+// given) from one upstream.
 // alpha answers as `alpha`, anything else as a clean success; every request
 // body is recorded.
-func newCacheRig(t *testing.T, alpha http.HandlerFunc) (*httptest.Server, *syncBuffer, func() []map[string]any) {
+func newCacheRig(
+	t *testing.T, alpha http.HandlerFunc, fast ...string,
+) (*httptest.Server, *syncBuffer, func() []map[string]any) {
 	t.Helper()
 	var mu sync.Mutex
 	var bodies []map[string]any
@@ -83,6 +86,9 @@ func newCacheRig(t *testing.T, alpha http.HandlerFunc) (*httptest.Server, *syncB
 		Server:      config.ServerConfig{AccessKey: "rocry"},
 		Aliases:     map[string]string{"fast": "smolayer/alpha,mock/beta", "agent": "smolayer/alpha,mock/beta"},
 		StopOnEmpty: []string{"agent"},
+	}
+	if len(fast) > 0 {
+		cfg.Aliases["fast"] = fast[0]
 	}
 	ts := httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(logs, nil))).HTTP.Handler)
 	t.Cleanup(ts.Close)

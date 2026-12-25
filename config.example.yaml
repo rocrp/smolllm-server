@@ -39,6 +39,10 @@ server:
 # One spec may not carry two different efforts in the same chain (the override is
 # keyed by spec), and the value still has to be one the leg's provider accepts —
 # gpt-oss rejects `none`, so it takes `!low` instead.
+#
+# A leg may also carry `!<duration>` (1s to 10m): how long it may take to start
+# responding before the chain moves on, instead of the default 45s. Both can sit
+# on one leg: smolayer/antigravity/gemini-4-neon!high!30s
 aliases:
   fast: cerebras/qwen-3-235b-a22b-instruct-2507,groq/qwen/qwen3-32b!none,gemini/gemini-3.1-flash-lite-preview,smolayer/antigravity/gemini-3-flash,gemini/gemini-flash-latest
   translator: ollama/frob/hy-mt1.5:latest,gemini/gemini-flash-lite-latest

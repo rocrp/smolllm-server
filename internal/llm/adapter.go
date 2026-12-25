@@ -109,11 +109,11 @@ func BuildOptions(req *ChatRequest, aliasResolve func(string) string) (smolllm.R
 }
 
 // ModelOptions turns a resolved model chain into the routing options for it:
-// WithModel over the bare specs, plus one per-leg reasoning-effort override for
-// each leg whose config entry carried an `!effort` suffix.
+// WithModel over the bare specs, plus one per-leg override for each `!effort`
+// and `!<duration>` suffix of the config entries.
 //
-// The suffix is smolllm-server config syntax. smolllm-go dropped it in v0.3, so
-// it never reaches the library as part of a model string.
+// The suffixes are smolllm-server config syntax. smolllm-go dropped `!effort` in
+// v0.3, so they never reach the library as part of a model string.
 func ModelOptions(model string) ([]smolllm.Option, error) {
 	chain, err := modelspec.Parse(model)
 	if err != nil {
@@ -124,6 +124,9 @@ func ModelOptions(model string) ([]smolllm.Option, error) {
 	for _, leg := range chain.Legs {
 		if leg.Effort != "" {
 			opts = append(opts, smolllm.WithLegReasoningEffort(leg.Spec, leg.Effort))
+		}
+		if leg.Budget != 0 {
+			opts = append(opts, smolllm.WithLegBudgetFor(leg.Spec, leg.Budget))
 		}
 	}
 	return opts, nil

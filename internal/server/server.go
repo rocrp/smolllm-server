@@ -16,7 +16,8 @@ import (
 // legBudget caps how long one leg may wait for its response to start, across
 // its retries, before the chain moves on. A dead provider cost ~95s before
 // (three 30s connect failures); healthy legs start well inside this, and a leg
-// that is already streaming is never cut by it.
+// that is already streaming is never cut by it. A leg with its own `!<duration>`
+// suffix in the config uses that instead.
 const legBudget = 45 * time.Second
 
 // Server bundles the HTTP server with its dependencies for graceful shutdown.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/stretchr/testify/require"
@@ -65,5 +66,29 @@ func TestChatCompletions_PayloadTooLargeFallsBack(t *testing.T) {
 				require.True(t, strings.HasSuffix(string(data), "data: [DONE]\n\n"))
 			}
 		})
+	}
+}
+
+// A leg that names its own budget gives up after it, not after the 45 s every
+// other leg gets, and the next leg answers.
+func TestChatCompletions_LegBudgetSuffixCutsAHungLeg(t *testing.T) {
+	ts, _, bodies := newCacheRig(t, hang, "smolayer/alpha!1s,mock/beta")
+
+	started := time.Now()
+	resp := postChat(t, ts, `{"model":"fast","messages":[{"role":"user","content":"hi"}]}`)
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.Equal(t, http.StatusOK, resp.StatusCode, string(data))
+	require.Contains(t, string(data), "beta answer")
+	require.Less(t, time.Since(started), 10*time.Second)
+	require.Len(t, bodies(), 2)
+}
+
+// hang never starts a response; it returns once the caller gives up.
+func hang(_ http.ResponseWriter, r *http.Request) {
+	select {
+	case <-r.Context().Done():
+	case <-time.After(20 * time.Second):
 	}
 }
