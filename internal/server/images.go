@@ -7,14 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/apierr"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/rocry/smolllm-server/internal/ledger"
@@ -103,7 +101,6 @@ func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageO
 	authHeader := "Bearer " + strings.TrimSpace(apiKey)
 	requestID := r.Header.Get("X-Request-ID")
 
-	var failed []alert.Fallback
 	for i, spec := range specs {
 		note.model = spec
 		model := strings.TrimPrefix(spec, config.ImageProvider+"/")
@@ -112,53 +109,23 @@ func (h *handlers) relayImages(w http.ResponseWriter, r *http.Request, op imageO
 		h.countImage(note, model, err != nil || status < 200 || status > 299)
 		h.logImage(note, spec, start, status, err)
 		if err != nil {
-			if r.Context().Err() == nil {
-				var op *net.OpError
-				if errors.As(err, &op) && op.Op == "dial" {
-					h.alerts.Unreachable(alert.DialFailure{
-						At: time.Now(), Key: note.key, Alias: alias, Provider: config.ImageProvider, Message: err.Error(),
-					})
-				} else {
-					failStatus := http.StatusBadGateway
-					if errors.Is(err, context.DeadlineExceeded) {
-						failStatus = http.StatusGatewayTimeout
-					}
-					h.alerts.Fail(alert.Failure{
-						At: time.Now(), Key: note.key, Alias: alias, Status: failStatus, Message: err.Error(),
-					})
-				}
-			}
 			h.writeImageTransportFailure(w, r, err)
 			return
 		}
 
 		if status >= 200 && status <= 299 {
-			now := time.Now()
-			h.alerts.Answered(spec, now)
-			h.fellBack(failed, spec, config.ImageProvider, now)
 			writeImageReply(w, status, contentType, reply, h.logger)
 			return
 		}
 
 		apiErr, parsed := parseImageError(reply)
 		if i+1 < len(specs) && parsed && canFallbackImage(status, apiErr) && ctx.Err() == nil {
-			msg := fmt.Sprintf("HTTP %d (%s): %s", status, apiErr.Type, apiErr.Message)
-			failed = append(failed, alert.Fallback{Key: note.key, Alias: alias, From: spec, Message: msg})
 			h.logger.Warn("image leg failed safely, trying next leg",
 				"alias", alias, "from", spec, "to", specs[i+1],
 				"status", status, "error_type", apiErr.Type, "error_code", apiErr.Code, "error", apiErr.Message)
 			continue
 		}
 
-		if status >= http.StatusInternalServerError {
-			msg := string(reply)
-			if parsed && apiErr.Message != "" {
-				msg = apiErr.Message
-			}
-			h.alerts.Fail(alert.Failure{
-				At: time.Now(), Key: note.key, Alias: alias, Status: status, Message: msg,
-			})
-		}
 		writeImageReply(w, status, contentType, reply, h.logger)
 		return
 	}
@@ -234,8 +201,8 @@ func canFallbackImage(status int, apiErr imageAPIError) bool {
 
 // countImage records one request that reached smolayer in the Ledger, in the
 // bucket a chat leg on the same smolayer model would use. A failure is any
-// request the client gets no 2xx for, so it may still have been billed. Alerts
-// do not see image requests. A failed write is logged and changes no reply.
+// request the client gets no 2xx for, so it may still have been billed.
+// A failed write is logged and changes no reply.
 func (h *handlers) countImage(note *requestNote, model string, failed bool) {
 	if err := h.ledger.Count(time.Now(), note.key, note.alias, config.ImageProvider, model, failed); err != nil {
 		h.logger.Error("record usage failed", "key", note.key, "alias", note.alias, "error", err)

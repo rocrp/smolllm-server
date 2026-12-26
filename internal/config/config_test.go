@@ -339,22 +339,3 @@ func TestUnknownStopOnEmptyAlias(t *testing.T) {
 	_, err := Load(path)
 	require.ErrorContains(t, err, "stop_on_empty: unknown alias")
 }
-
-// alert.paid names providers (or smolayer/<channel>); other leg specs never match one.
-func TestAlertPaidNamesProviders(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: [gemini-server, gemini-rclv, smolayer/gemini]\n"), 0600))
-	cfg, err := Load(path)
-	require.NoError(t, err)
-	require.Equal(t, []string{"gemini-server", "gemini-rclv", "smolayer/gemini"}, cfg.Alert.Paid)
-
-	for _, bad := range []string{
-		"gemini-server/gemini-4-hydrogen",
-		"smolayer/",
-		"smolayer/gemini/gemini-nano-banana-2.1",
-	} {
-		require.NoError(t, os.WriteFile(path, []byte("server:\n  access_key: test\nalert:\n  paid: ["+bad+"]\n"), 0600))
-		_, err = Load(path)
-		require.ErrorContains(t, err, "alert.paid", bad)
-	}
-}

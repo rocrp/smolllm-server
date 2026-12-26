@@ -29,7 +29,8 @@ const attemptSchema = `
 		output_tokens INTEGER NOT NULL, reasoning_tokens INTEGER NOT NULL,
 		estimated INTEGER NOT NULL
 	);
-	CREATE INDEX IF NOT EXISTS attempt_at ON attempt (at)`
+	CREATE INDEX IF NOT EXISTS attempt_at ON attempt (at);
+	CREATE INDEX IF NOT EXISTS attempt_leg ON attempt (leg, at)`
 
 // Attempt is one try of one leg, kept as one row until it expires. It carries no
 // prompt, reply, key or error text.

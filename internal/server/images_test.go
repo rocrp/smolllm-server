@@ -393,7 +393,7 @@ func TestImages_TransportFailuresCountAsFailures(t *testing.T) {
 	require.Equal(t, 1, buckets[0].Failures)
 }
 
-func newImageChainRig(t *testing.T, imageTimeout time.Duration, chain string, paid []string, reply http.HandlerFunc) *imageRig {
+func newImageChainRig(t *testing.T, imageTimeout time.Duration, chain string, reply http.HandlerFunc) *imageRig {
 	t.Helper()
 	g := &imageRig{logs: &syncBuffer{}}
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -417,7 +417,6 @@ func newImageChainRig(t *testing.T, imageTimeout time.Duration, chain string, pa
 		Server:       config.ServerConfig{AccessKey: "rocry", ImageTimeout: imageTimeout},
 		Aliases:      map[string]string{"fast": "smolayer/alpha"},
 		ImageAliases: map[string]string{"cover": chain},
-		Alert:        config.AlertConfig{Paid: paid},
 	}
 	g.ts = httptest.NewServer(newTestServer(t, config.NewStore("", cfg), slog.New(slog.NewTextHandler(g.logs, nil))).HTTP.Handler)
 	t.Cleanup(g.ts.Close)
@@ -450,7 +449,7 @@ func TestImages_FallsBackOnlyOnPreExecutionRejections(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			var g *imageRig
-			g = newImageChainRig(t, config.DefaultImageTimeout, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+			g = newImageChainRig(t, config.DefaultImageTimeout, chain, func(w http.ResponseWriter, _ *http.Request) {
 				if len(g.seen()) == 1 {
 					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(tt.status)
@@ -485,7 +484,7 @@ func TestImages_EditsFallbackPreservesImagesPayload(t *testing.T) {
 	const chain = "smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1"
 	const fallbackReply = `{"created":1761900001,"data":[{"b64_json":"/9j/4AAQ"}]}` + "\n"
 	var g *imageRig
-	g = newImageChainRig(t, config.DefaultImageTimeout, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+	g = newImageChainRig(t, config.DefaultImageTimeout, chain, func(w http.ResponseWriter, _ *http.Request) {
 		if len(g.seen()) == 1 {
 			w.WriteHeader(http.StatusTooManyRequests)
 			_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"limit reached"}}`)
@@ -507,7 +506,7 @@ func TestImages_EditsFallbackPreservesImagesPayload(t *testing.T) {
 func TestImages_FallbackRespectsSharedTimeout(t *testing.T) {
 	const chain = "smolayer/codex/gpt-image-2, smolayer/gemini/gemini-nano-banana-2.1"
 	var g *imageRig
-	g = newImageChainRig(t, 80*time.Millisecond, chain, []string{"smolayer/gemini"}, func(w http.ResponseWriter, _ *http.Request) {
+	g = newImageChainRig(t, 80*time.Millisecond, chain, func(w http.ResponseWriter, _ *http.Request) {
 		time.Sleep(100 * time.Millisecond)
 		w.WriteHeader(http.StatusTooManyRequests)
 		_, _ = io.WriteString(w, `{"error":{"type":"rate_limit_error","message":"limit reached"}}`)

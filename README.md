@@ -12,7 +12,6 @@ internal/auth/      bearer token middleware
 internal/llm/       OpenAI ↔ smolllm adapter (request build + response shapes + failure mapping)
 internal/modelspec/ fallback-chain grammar incl. the `!effort` and `!<duration>` suffixes, shared by config and adapter
 internal/check/     every alias leg against its provider's model list
-internal/alert/     one phone Notice per alias, provider or fallback Episode, sent through voii
 internal/ledger/    SQLite daily usage buckets and one row per leg attempt
 internal/server/    HTTP wiring: chat / embeddings / images / models / health
 internal/apierr/    OpenAI-style error envelope
@@ -49,10 +48,6 @@ aliases:
 # stop_on_empty: [fast]
 image_aliases:                # POST /v1/images/generations and /edits; one smolayer leg each
   zelna-cover: smolayer/codex/gpt-image-2
-
-alert:
-  voii: /Users/rocry/.local/bin/voii   # empty = no Notice (each one that would fire is logged)
-  paid: [gemini-server, gemini-rclv]   # providers that bill; a fallback counts only onto these (empty = any)
 ```
 
 At least one key is required: `access_key`, `access_keys`, or both (the union
@@ -222,6 +217,7 @@ assistant
 | `GET /healthz`           | Public liveness probe. |
 | `GET /stats`             | JSON usage buckets for today and the preceding 31 UTC days. Bearer auth. |
 | `GET /stats/`            | Browser dashboard by model and provider. HTTP Basic auth. |
+| `GET /healthz/{upstream}` | [Upstream health](#upstream-health). No auth. |
 | `GET /v1/models`         | Lists configured aliases; image aliases carry `supported_operations: ["images.generations", "images.edits"]`. Auth required. |
 | `POST /v1/chat/completions` | OpenAI Chat Completions. Auth required. Streaming via `stream: true`. |
 | `POST /v1/embeddings`    | OpenAI Embeddings. Auth required. |
@@ -368,7 +364,7 @@ through unvalidated, since smolayer owns them. `X-Request-ID` is forwarded too.
   call with no reply is the server's own error: 504 `image_timeout` once
   `server.image_timeout` (default 330s) runs out, 499 on a client hang-up, 502
   otherwise, and 502 for a reply over smolayer's 64 MiB bound.
-- Never retried, never failed over, no leg budget, no alerts. Counted in the Ledger
+- Never retried, never failed over, no leg budget. Counted in the Ledger
   per request with no tokens (see [Usage](#usage)).
 - Request body capped at 1 MiB on generations and 64 MiB (smolayer's own bound) on edits (413).
   No streaming.
@@ -450,43 +446,35 @@ classifies each failure, and that classification picks the status:
 The error message names every candidate that failed, not just the last one, so a
 chain that dies everywhere says so.
 
-### Alerts
+### Upstream health
 
-A chat call that fails with a 5xx (502, 504) counts against its alias; a 4xx is
-the caller's and a 499 its hang-up. Three such calls for one alias inside 10
-minutes push one Notice through `voii push` (`alert.voii`): the alias, the access
-key name, the count and the last upstream message. That opens an Episode: no
-further Notice for that alias until it has gone 30 minutes without a failed call,
-after which the next run of failures is a new problem and notifies again. A leg
-the chain recovers from never counts against its alias.
+Nothing here notifies anyone. `GET /healthz/{upstream}` (no auth, no request sent
+upstream) says how an Upstream's last real requests went, read from the
+[attempt rows](#attempt-rows), so a Reload forgets nothing. smolprobe reads `codex`,
+`google-ai-ultra` and `gemini` every 5 minutes, notifies after three bad samples and
+again on recovery. Decision: [ADR](docs/adr/20261226-smolprobe-notifies.md).
 
-A provider counts on its own: a call that meets a Dial failure on it (connection
-refused, unroutable, name unresolved, connect timeout) counts once for that
-provider, however many of its legs failed to dial and whether or not the chain
-recovered on another leg. Three such calls inside 15 minutes push one Notice
-naming the provider, with the same 30-minute Episode rule. This is what sees one
-shared upstream going away: on 2026-12-04 smolayer was down for 40 minutes, the
-502s were spread over four aliases and aliases with a direct `openai/` leg
-recovered, so no alias reached three (#11). A reply of any status, a stall, and
-the image routes (which bypass the chain) do not count.
+An Upstream is the provider of a leg, or behind smolayer the Provider it adapts;
+`gemini` is every `gemini-*` key and `smolayer/gemini` together. Its legs are those the
+aliases name now.
 
-A leg counts on its own too, as `provider/model` (the name in the `leg failed`
-log line): a call that a later leg answered after this leg failed counts one
-fallback for it, however often it was retried. Three such calls inside 15
-minutes push one Notice naming the leg and the leg that answered instead, with
-the same 30-minute Episode rule. This is the case where every call succeeds but
-not where its chain wanted: on 2026-12-18 Ultra `gemini-4-hydrogen` stalled for
-the 45 s leg budget on each call and the paid Gemini API leg answered (#13).
-`alert.paid` lists the providers that bill (`gemini-server`, not a leg); when it
-is set, only a call answered by one of them counts and the Notice marks that leg
-`(paid)`; empty, every fallback counts. A Dial failure counts for its provider,
-not here, and a leg aborted by the caller or a rejected request never counts.
-When a leg in a notified Episode answers a call after 30 minutes without a
-fallback, a passive recovery Notice says so and ends the Episode; a leg that
-answers between fallbacks is still flapping and stays in it.
+| reply | when |
+|---|---|
+| 503 `degraded` | a leg failed at least 3 attempts in a row over 5 minutes or more. `failures`, `since`, `outcome` and `last_status` describe the run |
+| 200 `ok` | it answered, and no leg is failing |
+| 200 `unknown` | it never answered, or its failing leg has not been tried for 24 h. No news, not a recovery |
+| 404 | no alias uses it |
 
-State is process-local and resets on Reload. The log line is `alert pushed` /
-`alert push failed`.
+Not failures: a client that hung up, a 400, 413 or 422, and calls that name a model
+instead of an alias (evals push a leg to its limits on purpose). An answer to any call
+ends the run. What failed, for whom: the attempt rows; why: `leg failed` in the log.
+
+A leg that fails now and then between answers is not reported; the attempt rows show it.
+
+### Failures
+
+A call whose every leg answered 429 is a 429 `rate_limit_error`: slow down. Any other
+chain that runs out is a 502, or a 504 when time ran out.
 
 A streamed call has already sent its status line by the time a failure lands, so
 it reports one as a terminal frame carrying `finish_reason: "error"` plus an

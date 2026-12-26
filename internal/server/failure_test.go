@@ -79,10 +79,10 @@ func TestChatCompletions_MapsUpstreamFailureToStatus(t *testing.T) {
 			wantKind:       "api_error",
 		},
 		{
-			name:           "rate limit advances until the chain is exhausted",
+			name:           "rate limit on every leg tells the caller to slow down",
 			upstreamStatus: http.StatusTooManyRequests,
-			wantStatus:     http.StatusBadGateway,
-			wantKind:       "api_error",
+			wantStatus:     http.StatusTooManyRequests,
+			wantKind:       "rate_limit_error",
 		},
 	}
 

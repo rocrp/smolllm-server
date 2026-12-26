@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/rocry/smolllm-go/smolllm"
-	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/auth"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/rocry/smolllm-server/internal/ledger"
@@ -51,11 +50,11 @@ func New(store *config.Store, logger *slog.Logger, usage *ledger.Ledger) *Server
 		logger: logger,
 		ledger: usage,
 		client: smolllm.New(smolllm.WithLogger(logger), smolllm.WithLegBudget(legBudget), smolllm.WithTimeout(0)),
-		alerts: alert.New(alert.Voii(func() string { return store.Get().Alert.Voii }, logger)),
 	}
 
 	// Public routes (no auth)
 	mux.HandleFunc("GET /healthz", h.health)
+	mux.HandleFunc("GET /healthz/{upstream}", h.upstreamHealthz)
 
 	// Protected routes — auth middleware reads the keys from the store per
 	// request, so a reload that adds or revokes a key takes effect immediately.

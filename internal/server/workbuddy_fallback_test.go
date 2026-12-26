@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/rocry/smolllm-go/smolllm"
-	"github.com/rocry/smolllm-server/internal/alert"
 	"github.com/rocry/smolllm-server/internal/config"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +59,6 @@ func TestChatCompletions_WorkBuddy429Advances(t *testing.T) {
 				store:  config.NewStore("", cfg),
 				logger: logger,
 				ledger: testLedger(t),
-				alerts: alert.New(func(alert.Notice) {}),
 				client: smolllm.New(
 					smolllm.WithLogger(logger),
 					smolllm.WithProvider("smolayer", provider),

@@ -44,18 +44,6 @@ type Config struct {
 	// /v1/images/edits. Chat aliases and image aliases are separate namespaces:
 	// each route refuses the other's names.
 	ImageAliases map[string]string `yaml:"image_aliases"`
-	Alert        AlertConfig       `yaml:"alert"`
-}
-
-// AlertConfig says where a Notice goes when an alias keeps failing
-// (internal/alert). Voii is the `voii` binary; empty turns Notices off, and
-// every one that would have fired is logged instead. Paid names the providers
-// (or smolayer/<channel>, such as smolayer/gemini) whose legs bill: when set,
-// a leg falling back counts only if a paid leg answered; empty, every fallback
-// counts.
-type AlertConfig struct {
-	Voii string   `yaml:"voii"`
-	Paid []string `yaml:"paid"`
 }
 
 // DefaultKeyName names server.access_key in Keys, the request log and /stats.
@@ -150,11 +138,6 @@ func (c *Config) Validate() error {
 	if err := c.validateImageAliases(); err != nil {
 		return err
 	}
-	for _, provider := range c.Alert.Paid {
-		if !validPaidEntry(provider) {
-			return fmt.Errorf("alert.paid: %q must be a provider name such as gemini-server, or %s/<channel>", provider, ImageProvider)
-		}
-	}
 	for _, name := range c.StopOnEmpty {
 		if _, ok := c.Aliases[name]; !ok {
 			return fmt.Errorf("stop_on_empty: unknown alias %q", name)
@@ -172,17 +155,6 @@ func (c *Config) Validate() error {
 		}
 	}
 	return nil
-}
-
-func validPaidEntry(entry string) bool {
-	if strings.TrimSpace(entry) == "" || strings.ContainsAny(entry, " \t,") {
-		return false
-	}
-	if !strings.Contains(entry, "/") {
-		return true
-	}
-	channel, ok := strings.CutPrefix(entry, ImageProvider+"/")
-	return ok && channel != "" && !strings.Contains(channel, "/")
 }
 
 func (c *Config) validateImageAliases() error {

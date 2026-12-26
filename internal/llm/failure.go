@@ -81,6 +81,14 @@ func FailureFor(msg *smolllm.AssistantMessage) Failure {
 			Kind:    "invalid_request_error",
 			Message: message,
 		}
+	case onlyRateLimited(msg.Attempts):
+		// Every leg said to slow down, and only the caller can.
+		return Failure{
+			Status:  http.StatusTooManyRequests,
+			Code:    "rate_limit_exceeded",
+			Kind:    "rate_limit_error",
+			Message: message,
+		}
 	default:
 		return Failure{
 			Status:  http.StatusBadGateway,
@@ -102,21 +110,20 @@ func decisiveLeg(attempts []smolllm.Attempt) *smolllm.LegError {
 	return nil
 }
 
+// onlyRateLimited reports whether every failed attempt was a 429.
+func onlyRateLimited(attempts []smolllm.Attempt) bool {
+	for _, attempt := range attempts {
+		if attempt.Failed() && attempt.Err.StatusCode != http.StatusTooManyRequests {
+			return false
+		}
+	}
+	return true
+}
+
 // isClientError checks the HTTP status range; the caller separately requires
 // DispositionAbort, excluding provider-local limits such as 413 and 429.
 func isClientError(status int) bool {
 	return status >= http.StatusBadRequest && status < http.StatusInternalServerError
-}
-
-// IsDialFailure reports a leg that could not open a connection to its
-// provider: refused, unroutable, name unresolved or connect timeout. A leg the
-// caller's own deadline or hang-up cut short is aborted, not a Dial failure.
-func IsDialFailure(err *smolllm.LegError) bool {
-	if err == nil || err.Disposition == smolllm.DispositionAbort {
-		return false
-	}
-	var op *net.OpError
-	return errors.As(err, &op) && op.Op == "dial"
 }
 
 // The outcome classes of one leg attempt, as the Ledger's attempt rows carry them.

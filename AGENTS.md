@@ -2,7 +2,7 @@
 
 OpenAI-compatible front door on `:11435`: named aliases, each an ordered chain of fallback legs. Go.
 
-Read first: `CONTEXT.md` (glossary), then `README.md` (configuration, hot reload, alerts).
+Read first: `CONTEXT.md` (glossary), then `README.md` (configuration, hot reload, upstream health).
 
 ## Rules
 

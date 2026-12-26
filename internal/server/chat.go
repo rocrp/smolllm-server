@@ -54,7 +54,7 @@ func (h *handlers) chatBlocking(
 	note := noteFor(r)
 	note.model = servedModel(msg)
 	if msg.StopReason == smolllm.StopReasonError || msg.StopReason == smolllm.StopReasonAborted {
-		h.writeFailure(w, note, msg)
+		h.writeFailure(w, msg)
 		return
 	}
 
@@ -196,7 +196,6 @@ func (h *handlers) streamFailure(note *requestNote, frames *chunkWriter, msg *sm
 	failure := llm.FailureFor(msg)
 	note.model = servedModel(msg)
 	note.status = failure.Status
-	h.observeFailure(note, failure)
 	h.logger.Warn("stream failed", "status", failure.Status, "error", failure.Message)
 	reason := "error"
 	frames.write(llm.ChatDelta{}, &reason, &llm.ChatStreamError{
